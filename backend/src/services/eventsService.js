@@ -1,5 +1,5 @@
 const { getPool } = require('../db');
-const { validateSchedule, expandRecurringEvent } = require('./eventRecurrence');
+const { validateSchedule, expandRecurringEvent, movedExceptionStart } = require('./eventRecurrence');
 
 function uniqueNumbers(input) {
   const out = [];
@@ -223,8 +223,20 @@ async function listEventsBetween({ calendarId, from, to }) {
   return expanded;
 }
 
-async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt, patch }) {
-  const pool = getPool();
+const changedEvent = () => Object.assign(new Error('event_changed'), { status: 409 });
+
+async function lockEvent(pool, calendarId, id, expectedUpdatedAt) {
+  const locked = await pool.query('SELECT * FROM events WHERE id=$1 AND calendar_id=$2 FOR UPDATE', [id, calendarId]);
+  const row = locked.rows[0];
+  if (expectedUpdatedAt && (!row || new Date(row.updated_at).getTime() !== Date.parse(expectedUpdatedAt))) throw changedEvent();
+  return row;
+}
+
+async function touchSeries(pool, calendarId, id) {
+  await pool.query("UPDATE events SET updated_at=GREATEST(clock_timestamp(), updated_at + interval '1 millisecond') WHERE id=$1 AND calendar_id=$2", [id, calendarId]);
+}
+
+async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt, patch, expectedUpdatedAt }) {
 
   if (!occurrenceStartAt || Number.isNaN(new Date(occurrenceStartAt).getTime())) {
     const err = new Error('invalid_occurrence');
@@ -232,47 +244,54 @@ async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt,
     throw err;
   }
 
-  const base = await getEventById({ calendarId, id });
-  if (!base) return null;
-  if (!base.recurrence) {
-    const err = new Error('not_recurring');
-    err.status = 400;
-    throw err;
-  }
-
-  // Build a non-recurring replacement event for that single occurrence.
-  const title = patch.title !== undefined ? patch.title : base.title;
-  const description = patch.description !== undefined ? patch.description : base.description;
-  const location = patch.location !== undefined ? patch.location : base.location;
-  const allDay = patch.allDay !== undefined ? Boolean(patch.allDay) : Boolean(base.allDay);
-
-  const occStartIso = new Date(occurrenceStartAt).toISOString();
-  const instance = expandRecurringEvent(base, new Date(occStartIso), new Date(occStartIso))
-    .find(event => event.startAt === occStartIso);
-  if (!instance) throw Object.assign(new Error('invalid_occurrence'), { status: 400 });
-  const startAt = patch.startAt !== undefined ? new Date(patch.startAt).toISOString() : occStartIso;
-  const endAt = patch.endAt !== undefined ? (patch.endAt ? new Date(patch.endAt).toISOString() : null) : instance.endAt;
-  validateSchedule({ startAt, endAt });
-
-  const personsProvided = patch.personIds !== undefined || patch.personId !== undefined;
-  const normalizedPersonIds = personsProvided
-    ? normalizePersonIds({ personIds: patch.personIds, personId: patch.personId })
-    : normalizePersonIds({ personIds: base.persons?.map((p) => p.id) ?? [], personId: null });
-
-  const tagId = patch.tagId !== undefined ? patch.tagId ?? null : base.tag?.id ?? null;
-
-  if (tagId != null) {
-    const ok = await pool.query('SELECT 1 FROM tags WHERE id = $1 AND calendar_id = $2;', [tagId, calendarId]);
-    if (ok.rowCount === 0) {
-      const err = new Error('invalid_tag');
+  return calendarTransaction(async pool => {
+    if (!await lockEvent(pool, calendarId, id, expectedUpdatedAt)) return null;
+    const base = await getEventById({ pool, calendarId, id });
+    if (!base) return null;
+    if (!base.recurrence) {
+      const err = new Error('not_recurring');
       err.status = 400;
       throw err;
     }
-  }
 
-  await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
+    // Build a non-recurring replacement event for that single occurrence.
+    const title = patch.title !== undefined ? patch.title : base.title;
+    const description = patch.description !== undefined ? patch.description : base.description;
+    const location = patch.location !== undefined ? patch.location : base.location;
+    const allDay = patch.allDay !== undefined ? Boolean(patch.allDay) : Boolean(base.allDay);
 
-  return calendarTransaction(async pool => {
+    const occStartIso = new Date(occurrenceStartAt).toISOString();
+    const instance = expandRecurringEvent(base, new Date(occStartIso), new Date(occStartIso))
+      .find(event => event.startAt === occStartIso);
+    if (!instance) throw Object.assign(new Error('invalid_occurrence'), { status: 400 });
+    const startAt = patch.startAt !== undefined ? new Date(patch.startAt).toISOString() : occStartIso;
+    const endAt = patch.endAt !== undefined ? (patch.endAt ? new Date(patch.endAt).toISOString() : null) : instance.endAt;
+    validateSchedule({ startAt, endAt });
+
+    const personsProvided = patch.personIds !== undefined || patch.personId !== undefined;
+    const normalizedPersonIds = personsProvided
+      ? normalizePersonIds({ personIds: patch.personIds, personId: patch.personId })
+      : normalizePersonIds({ personIds: base.persons?.map((p) => p.id) ?? [], personId: null });
+
+    const tagId = patch.tagId !== undefined ? patch.tagId ?? null : base.tag?.id ?? null;
+
+    if (tagId != null) {
+      const ok = await pool.query('SELECT 1 FROM tags WHERE id = $1 AND calendar_id = $2;', [tagId, calendarId]);
+      if (ok.rowCount === 0) {
+        const err = new Error('invalid_tag');
+        err.status = 400;
+        throw err;
+      }
+    }
+
+    await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
+
+    const old = await pool.query('SELECT replacement_event_id FROM event_recurrence_exceptions WHERE calendar_id=$1 AND event_id=$2 AND occurrence_start_at=$3', [calendarId, id, occStartIso]);
+    if (expectedUpdatedAt && old.rowCount) throw changedEvent();
+    if (old.rows[0]?.replacement_event_id) {
+      await pool.query('DELETE FROM events WHERE calendar_id=$1 AND id=$2', [calendarId, old.rows[0].replacement_event_id]);
+    }
+    await touchSeries(pool, calendarId, id);
     const primaryPersonId = normalizedPersonIds[0] ?? null;
     const result = await pool.query(
       `
@@ -391,11 +410,10 @@ async function insertEvent({
   });
 }
 
-async function patchEvent({ calendarId, userId, id, patch }) {
+async function patchEvent({ calendarId, userId, id, patch, expectedUpdatedAt }) {
   return calendarTransaction(async pool => {
-    const locked = await pool.query('SELECT * FROM events WHERE id=$1 AND calendar_id=$2 FOR UPDATE', [id, calendarId]);
-    if (!locked.rowCount) return null;
-    const row = locked.rows[0];
+    const row = await lockEvent(pool, calendarId, id, expectedUpdatedAt);
+    if (!row) return null;
     const removing = patch.recurrence === null;
     const effective = {
       startAt: patch.startAt ?? new Date(row.start_at).toISOString(),
@@ -451,7 +469,17 @@ async function patchEvent({ calendarId, userId, id, patch }) {
       return getEventById({ pool, calendarId, id });
     }
 
-    add('updated_at', new Date().toISOString());
+    if (row.recurrence_freq && patch.startAt && Date.parse(patch.startAt) !== new Date(row.start_at).getTime()
+        && effective.recurrence === row.recurrence_freq && effective.recurrenceTimeZone === row.recurrence_time_zone
+        && effective.recurrenceInterval === row.recurrence_interval) {
+      const original = { startAt: row.start_at, recurrence: { freq: row.recurrence_freq, timeZone: row.recurrence_time_zone } };
+      const exceptions = await pool.query('DELETE FROM event_recurrence_exceptions WHERE calendar_id=$1 AND event_id=$2 RETURNING occurrence_start_at, replacement_event_id', [calendarId, id]);
+      for (const exception of exceptions.rows) {
+        const start = movedExceptionStart(original, patch.startAt, exception.occurrence_start_at);
+        await pool.query('INSERT INTO event_recurrence_exceptions(calendar_id,event_id,occurrence_start_at,replacement_event_id) VALUES($1,$2,$3,$4)', [calendarId,id,start,exception.replacement_event_id]);
+      }
+    }
+    fields.push("updated_at=GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')");
 
     const result = await pool.query(
       `
@@ -482,66 +510,38 @@ async function patchEvent({ calendarId, userId, id, patch }) {
   });
 }
 
-async function removeEvent({ calendarId, id }) {
-  const pool = getPool();
-  const result = await pool.query('DELETE FROM events WHERE id = $1 AND calendar_id = $2;', [id, calendarId]);
-  return result.rowCount > 0;
+async function removeEvent({ calendarId, id, expectedUpdatedAt }) {
+  return calendarTransaction(async pool => {
+    if (!await lockEvent(pool, calendarId, id, expectedUpdatedAt)) return false;
+    await pool.query(`DELETE FROM events WHERE calendar_id=$1 AND id IN (
+      SELECT replacement_event_id FROM event_recurrence_exceptions WHERE calendar_id=$1 AND event_id=$2)`, [calendarId, id]);
+    await pool.query('DELETE FROM events WHERE calendar_id=$1 AND id=$2', [calendarId, id]);
+    return true;
+  });
 }
 
-async function removeEventOccurrence({ calendarId, id, occurrenceStartAt }) {
-  const pool = getPool();
-
+async function removeEventOccurrence({ calendarId, id, occurrenceStartAt, expectedUpdatedAt }) {
   if (!occurrenceStartAt || Number.isNaN(new Date(occurrenceStartAt).getTime())) {
-    const err = new Error('invalid_occurrence');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('invalid_occurrence'), { status: 400 });
   }
-
-  const base = await getEventById({ calendarId, id });
-  if (!base) return false;
-  if (!base.recurrence) {
-    const err = new Error('not_recurring');
-    err.status = 400;
-    throw err;
-  }
-
-  const occStartIso = new Date(occurrenceStartAt).toISOString();
-
-  await pool.query('BEGIN;');
-  try {
-    const existing = await pool.query(
-      `
-      SELECT replacement_event_id
-      FROM event_recurrence_exceptions
-      WHERE calendar_id = $1 AND event_id = $2 AND occurrence_start_at = $3
-      LIMIT 1;
-      `,
-      [calendarId, id, occStartIso]
-    );
-
-    const replacementId =
-      existing.rowCount > 0 && existing.rows[0].replacement_event_id != null ? Number(existing.rows[0].replacement_event_id) : null;
-
-    if (replacementId && Number.isFinite(replacementId)) {
-      await pool.query('DELETE FROM events WHERE id = $1 AND calendar_id = $2;', [replacementId, calendarId]);
+  const instant = new Date(occurrenceStartAt);
+  return calendarTransaction(async pool => {
+    if (!await lockEvent(pool, calendarId, id, expectedUpdatedAt)) return false;
+    const base = await getEventById({ pool, calendarId, id });
+    if (!base.recurrence || !expandRecurringEvent(base, instant, instant).some(e => e.startAt === instant.toISOString())) {
+      throw Object.assign(new Error('invalid_occurrence'), { status: 400 });
     }
-
-    await pool.query(
-      `
-      INSERT INTO event_recurrence_exceptions (calendar_id, event_id, occurrence_start_at, replacement_event_id, updated_at)
-      VALUES ($1, $2, $3, NULL, NOW())
-      ON CONFLICT (event_id, occurrence_start_at)
-      DO UPDATE SET replacement_event_id = NULL, updated_at = NOW();
-      `,
-      [calendarId, id, occStartIso]
-    );
-
-    await pool.query('COMMIT;');
+    const existing = await pool.query('SELECT replacement_event_id FROM event_recurrence_exceptions WHERE calendar_id=$1 AND event_id=$2 AND occurrence_start_at=$3', [calendarId, id, instant]);
+    if (expectedUpdatedAt && existing.rowCount) throw changedEvent();
+    if (existing.rows[0]?.replacement_event_id) {
+      await pool.query('DELETE FROM events WHERE id=$1 AND calendar_id=$2', [existing.rows[0].replacement_event_id, calendarId]);
+    }
+    await pool.query(`INSERT INTO event_recurrence_exceptions(calendar_id,event_id,occurrence_start_at,replacement_event_id)
+      VALUES($1,$2,$3,NULL) ON CONFLICT(event_id,occurrence_start_at)
+      DO UPDATE SET replacement_event_id=NULL, updated_at=NOW()`, [calendarId, id, instant]);
+    await touchSeries(pool, calendarId, id);
     return true;
-  } catch (e) {
-    await pool.query('ROLLBACK;');
-    throw e;
-  }
+  });
 }
 
 module.exports = { listEventsBetween, insertEvent, patchEvent, patchEventOccurrence, removeEventOccurrence, removeEvent };

@@ -66,11 +66,25 @@ function expandRecurringEvent(event, from, to, exceptions) {
     if ((end ?? start) < from.getTime()) continue;
     const startAt = new Date(start).toISOString();
     if (!exceptions?.has(startAt)) {
-      out.push({ ...event, startAt, endAt: end === null ? null : new Date(end).toISOString(),
+      out.push({ ...event, seriesStartAt: event.startAt, seriesEndAt: event.endAt, startAt, endAt: end === null ? null : new Date(end).toISOString(),
         occurrenceId: `${event.id}:${startAt}` });
     }
   }
   return out;
 }
 
-module.exports = { validateSchedule, expandRecurringEvent, civilTime, allDayDates };
+// An exception belongs to an ordinal in the series. A monthly series on the
+// 31st can have an exception on the 28th, so shifting milliseconds loses it.
+function movedExceptionStart(original, newStart, occurrence) {
+  const { freq, timeZone } = original.recurrence;
+  const zone = timeZone || 'UTC';
+  const first = civilTime(original.startAt, zone);
+  const previous = civilTime(occurrence, zone);
+  const offset = freq === 'weekly'
+    ? { weeks: Math.round(first.toPlainDate().until(previous.toPlainDate()).days / 7) }
+    : { months: (previous.year - first.year) * 12 + previous.month - first.month };
+  if (!offset.weeks && !offset.months) return new Date(newStart).toISOString();
+  return new Date(civilTime(newStart, zone).add(offset).toZonedDateTime(zone).epochMilliseconds).toISOString();
+}
+
+module.exports = { validateSchedule, expandRecurringEvent, civilTime, allDayDates, movedExceptionStart };

@@ -32,7 +32,7 @@ function createApp() {
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, capabilities: { boundedEventSeries: true } });
+    res.json({ ok: true, capabilities: { boundedEventSeries: true, confirmedEventChanges: true } });
   });
 
   // Self-heal after DB resets (e.g. lost volume / provider maintenance)

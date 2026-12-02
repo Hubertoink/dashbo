@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { expandRecurringEvent, validateSchedule } = require('../src/services/eventRecurrence');
+const { expandRecurringEvent, validateSchedule, movedExceptionStart } = require('../src/services/eventRecurrence');
 
 const weekly = { freq: 'weekly', interval: 1, until: null, timeZone: 'Europe/Berlin' };
 const event = { id: 8, startAt: '2026-10-13T16:00:00.000Z', endAt: '2026-10-13T17:00:00.000Z', recurrence: weekly };
@@ -11,8 +11,16 @@ test('biweekly 18:00 survives fall DST and includes the last start exactly', () 
   const rows = read({...event, recurrence: {...weekly, interval: 2, until}}, '2026-10-01', '2026-12-01');
   assert.deepEqual(rows.map(e => e.startAt), [event.startAt, '2026-10-27T17:00:00.000Z', until]);
   assert.equal(rows[1].endAt, '2026-10-27T18:00:00.000Z');
+  assert.equal(rows[1].seriesStartAt, event.startAt);
+  assert.equal(rows[1].seriesEndAt, event.endAt);
   const utc = read({...event, recurrence: {...weekly, timeZone: null}}, '2026-10-27', '2026-10-28');
   assert.equal(utc[0].startAt, '2026-10-27T16:00:00.000Z');
+});
+
+test('moving an anchor preserves weekly and clamped monthly exception positions', () => {
+  const monthly = { ...event, startAt: '2026-01-31T17:00:00Z', recurrence: {...weekly, freq:'monthly'} };
+  assert.equal(movedExceptionStart(monthly, '2026-01-20T19:00:00Z', '2026-02-28T17:00:00Z'), '2026-02-20T19:00:00.000Z');
+  assert.equal(movedExceptionStart(event, '2026-10-15T17:00:00Z', '2026-10-27T17:00:00Z'), '2026-10-29T18:00:00.000Z');
 });
 
 test('anchored local month-end recovers the 31st after February and follows DST', () => {

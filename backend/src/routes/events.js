@@ -49,6 +49,14 @@ eventsRouter.get('/', listEvents);
 eventsRouter.post('/', validateBody(createSchema), createEvent);
 eventsRouter.post('/series', validateBody(createSchema), createEvent);
 eventsRouter.put('/series/:id', validateBody(updateSchema), updateEvent);
+eventsRouter.put('/confirmed/:id', validateBody(updateSchema.extend({ expectedUpdatedAt: isoDateTime })), updateEvent);
+eventsRouter.delete('/confirmed/:id', (req, res, next) => {
+  if (!isoDateTime.safeParse(req.query.expectedUpdatedAt).success ||
+      !z.enum(['occurrence', 'series']).optional().safeParse(req.query.scope).success) {
+    return res.status(400).json({ error: 'invalid_query' });
+  }
+  next();
+}, deleteEvent);
 eventsRouter.put('/:id', validateBody(updateSchema), updateEvent);
 eventsRouter.delete('/:id', deleteEvent);
 

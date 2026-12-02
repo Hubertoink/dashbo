@@ -87,7 +87,7 @@ async function updateEvent(req, res) {
     const occurrenceStartAt = body.occurrenceStartAt ? new Date(String(body.occurrenceStartAt)) : null;
 
     // Strip meta fields from the patch payload.
-    const { scope: _scope, occurrenceStartAt: _occurrenceStartAt, ...patch } = body;
+    const { scope: _scope, occurrenceStartAt: _occurrenceStartAt, expectedUpdatedAt, ...patch } = body;
 
     const updated =
       scope === 'occurrence'
@@ -96,9 +96,10 @@ async function updateEvent(req, res) {
             userId,
             id: parsedId.data,
             occurrenceStartAt,
+            expectedUpdatedAt,
             patch,
           })
-        : await patchEvent({ calendarId, userId, id: parsedId.data, patch });
+        : await patchEvent({ calendarId, userId, id: parsedId.data, patch, expectedUpdatedAt });
     if (!updated) return res.status(404).json({ error: 'not_found' });
     triggerCalendarSync({ calendarId });
     res.json(updated);
@@ -122,13 +123,17 @@ async function deleteEvent(req, res) {
   const scope = req.query?.scope === 'occurrence' ? 'occurrence' : 'series';
   const occurrenceStartAt = req.query?.occurrenceStartAt ? new Date(String(req.query.occurrenceStartAt)) : null;
 
-  const ok =
-    scope === 'occurrence'
-      ? await removeEventOccurrence({ calendarId, id: parsedId.data, occurrenceStartAt })
-      : await removeEvent({ calendarId, id: parsedId.data });
-  if (!ok) return res.status(404).json({ error: 'not_found' });
-  triggerCalendarSync({ calendarId });
-  res.status(204).end();
+  try {
+    const expectedUpdatedAt = req.query.expectedUpdatedAt;
+    const ok = scope === 'occurrence'
+      ? await removeEventOccurrence({ calendarId, id: parsedId.data, occurrenceStartAt, expectedUpdatedAt })
+      : await removeEvent({ calendarId, id: parsedId.data, expectedUpdatedAt });
+    if (!ok) return res.status(404).json({ error: 'not_found' });
+    triggerCalendarSync({ calendarId });
+    res.status(204).end();
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'internal_error' });
+  }
 }
 
 module.exports = { listEvents, createEvent, updateEvent, deleteEvent };
