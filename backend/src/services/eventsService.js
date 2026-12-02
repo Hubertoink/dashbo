@@ -1,4 +1,5 @@
 const { getPool } = require('../db');
+const { validateSchedule, expandRecurringEvent } = require('./eventRecurrence');
 
 function uniqueNumbers(input) {
   const out = [];
@@ -65,11 +66,13 @@ function toEventFromRows(rows) {
     startAt,
     endAt,
     allDay: row0.all_day,
+    ...(row0.parent_zone ? { parentTimeZone: row0.parent_zone } : {}),
     recurrence: recurrenceFreq
       ? {
           freq: recurrenceFreq,
           interval: Number.isFinite(recurrenceInterval) && recurrenceInterval > 0 ? recurrenceInterval : 1,
           until: recurrenceUntil,
+          timeZone: row0.recurrence_time_zone ?? null,
         }
       : null,
     persons,
@@ -99,127 +102,30 @@ function groupEvents(rows) {
   return Array.from(byId.values()).map(toEventFromRows).filter(Boolean);
 }
 
-function clampDayOfMonth(year, monthIndex, day) {
-  const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
-  return Math.min(day, lastDay);
+async function calendarTransaction(write) {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await write(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-function addMonthsUtcKeepingTime(base, monthsToAdd) {
-  const y = base.getUTCFullYear();
-  const m = base.getUTCMonth();
-  const d = base.getUTCDate();
-
-  const hours = base.getUTCHours();
-  const minutes = base.getUTCMinutes();
-  const seconds = base.getUTCSeconds();
-  const ms = base.getUTCMilliseconds();
-
-  const nextMonthIndex = m + monthsToAdd;
-  const nextYear = y + Math.floor(nextMonthIndex / 12);
-  const nextMonth = ((nextMonthIndex % 12) + 12) % 12;
-  const nextDay = clampDayOfMonth(nextYear, nextMonth, d);
-
-  return new Date(Date.UTC(nextYear, nextMonth, nextDay, hours, minutes, seconds, ms));
-}
-
-function expandRecurringEvent(baseEvent, from, to, skipOccurrenceStartIsoSet) {
-  const rec = baseEvent.recurrence;
-  if (!rec || (rec.freq !== 'weekly' && rec.freq !== 'monthly')) {
-    return [baseEvent];
-  }
-
-  const baseStart = new Date(baseEvent.startAt);
-  if (Number.isNaN(baseStart.getTime())) return [baseEvent];
-
-  const until = rec.until ? new Date(rec.until) : null;
-  const interval = Number.isFinite(rec.interval) && rec.interval > 0 ? rec.interval : 1;
-
-  const durationMs = baseEvent.endAt ? new Date(baseEvent.endAt).getTime() - baseStart.getTime() : null;
-  const maxInstances = 600;
-  const out = [];
-
-  let cursor;
-
-  if (rec.freq === 'weekly') {
-    const stepDays = 7 * interval;
-    const stepMs = stepDays * 24 * 3600 * 1000;
-    const fromMs = from.getTime();
-    const baseMs = baseStart.getTime();
-
-    if (fromMs <= baseMs) {
-      cursor = new Date(baseMs);
-    } else {
-      const diffMs = fromMs - baseMs;
-      const n = Math.floor(diffMs / stepMs);
-      cursor = new Date(baseMs + n * stepMs);
-      while (cursor.getTime() < fromMs) cursor = new Date(cursor.getTime() + stepMs);
-    }
-
-    for (let i = 0; i < maxInstances; i++) {
-      const t = cursor.getTime();
-      if (t > to.getTime()) break;
-      if (until && t > until.getTime()) break;
-      if (t >= from.getTime()) {
-        const startIso = new Date(t).toISOString();
-        if (skipOccurrenceStartIsoSet && skipOccurrenceStartIsoSet.has(startIso)) {
-          cursor = new Date(t + stepMs);
-          continue;
-        }
-        out.push({
-          ...baseEvent,
-          startAt: startIso,
-          endAt: durationMs != null ? new Date(t + durationMs).toISOString() : null,
-          occurrenceId: `${baseEvent.id}:${startIso}`,
-        });
-      }
-      cursor = new Date(t + stepMs);
-    }
-
-    return out;
-  }
-
-  // monthly
-  const fromMs = from.getTime();
-  const baseYearMonth = baseStart.getUTCFullYear() * 12 + baseStart.getUTCMonth();
-  const fromYearMonth = from.getUTCFullYear() * 12 + from.getUTCMonth();
-  const roughMonths = fromYearMonth - baseYearMonth;
-  const n = roughMonths > 0 ? Math.floor(roughMonths / interval) : 0;
-  cursor = addMonthsUtcKeepingTime(baseStart, n * interval);
-  while (cursor.getTime() < fromMs) cursor = addMonthsUtcKeepingTime(cursor, interval);
-
-  for (let i = 0; i < maxInstances; i++) {
-    const t = cursor.getTime();
-    if (t > to.getTime()) break;
-    if (until && t > until.getTime()) break;
-
-    if (t >= from.getTime()) {
-      const startIso = new Date(t).toISOString();
-      if (skipOccurrenceStartIsoSet && skipOccurrenceStartIsoSet.has(startIso)) {
-        cursor = addMonthsUtcKeepingTime(cursor, interval);
-        continue;
-      }
-      out.push({
-        ...baseEvent,
-        startAt: startIso,
-        endAt: durationMs != null ? new Date(t + durationMs).toISOString() : null,
-        occurrenceId: `${baseEvent.id}:${startIso}`,
-      });
-    }
-
-    cursor = addMonthsUtcKeepingTime(cursor, interval);
-  }
-
-  return out;
-}
-
-async function getEventById({ calendarId, id }) {
-  const pool = getPool();
+async function getEventById({ calendarId, id, pool = getPool() }) {
   const result = await pool.query(
     `
-    SELECT e.*, 
+    SELECT e.*, parent.recurrence_time_zone AS parent_zone,
       t.id AS tag_id, t.name AS tag_name, t.color AS tag_color,
       p.id AS person_id, p.name AS person_name, p.color AS person_color
     FROM events e
+    LEFT JOIN event_recurrence_exceptions x ON x.replacement_event_id=e.id AND x.calendar_id=e.calendar_id
+    LEFT JOIN events parent ON parent.id=x.event_id AND parent.calendar_id=e.calendar_id
     LEFT JOIN tags t ON t.id = e.tag_id AND t.calendar_id = e.calendar_id
     LEFT JOIN event_persons ep ON ep.event_id = e.id
     LEFT JOIN persons p ON p.id = ep.person_id AND p.calendar_id = e.calendar_id
@@ -240,10 +146,12 @@ async function listEventsBetween({ calendarId, from, to }) {
 
   const result = await pool.query(
     `
-    SELECT e.*, 
+    SELECT e.*, parent.recurrence_time_zone AS parent_zone,
       t.id AS tag_id, t.name AS tag_name, t.color AS tag_color,
       p.id AS person_id, p.name AS person_name, p.color AS person_color
     FROM events e
+    LEFT JOIN event_recurrence_exceptions x ON x.replacement_event_id=e.id AND x.calendar_id=e.calendar_id
+    LEFT JOIN events parent ON parent.id=x.event_id AND parent.calendar_id=e.calendar_id
     LEFT JOIN tags t ON t.id = e.tag_id AND t.calendar_id = e.calendar_id
     LEFT JOIN event_persons ep ON ep.event_id = e.id
     LEFT JOIN persons p ON p.id = ep.person_id AND p.calendar_id = e.calendar_id
@@ -260,7 +168,9 @@ async function listEventsBetween({ calendarId, from, to }) {
       OR (
         e.recurrence_freq IS NOT NULL
         AND e.start_at <= $3
-        AND (e.recurrence_until IS NULL OR e.recurrence_until >= $2)
+        AND (e.recurrence_until IS NULL OR e.recurrence_until +
+             COALESCE(e.end_at - e.start_at, interval '0') +
+             CASE WHEN e.recurrence_time_zone IS NOT NULL AND e.end_at IS NOT NULL THEN interval '48 hours' ELSE interval '0' END >= $2)
       )
     )
     ORDER BY e.start_at ASC, p.sort_order ASC, p.name ASC;
@@ -275,6 +185,9 @@ async function listEventsBetween({ calendarId, from, to }) {
   const skipByEventId = new Map();
 
   if (recurringIds.length > 0) {
+    // An exception can start before this range while its multi-day occurrence overlaps it.
+    const longest = baseEvents.reduce((max, e) => Math.max(max,
+      e.recurrence && e.endAt ? Date.parse(e.endAt) - Date.parse(e.startAt) + (e.recurrence.timeZone ? 48 * 3600000 : 0) : 0), 0);
     const ex = await pool.query(
       `
       SELECT event_id, occurrence_start_at
@@ -284,7 +197,7 @@ async function listEventsBetween({ calendarId, from, to }) {
         AND occurrence_start_at >= $3
         AND occurrence_start_at <= $4;
       `,
-      [calendarId, recurringIds, effectiveFrom.toISOString(), effectiveTo.toISOString()]
+      [calendarId, recurringIds, new Date(effectiveFrom.getTime() - longest).toISOString(), effectiveTo.toISOString()]
     );
     for (const r of ex.rows) {
       const eventId = Number(r.event_id);
@@ -334,8 +247,12 @@ async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt,
   const allDay = patch.allDay !== undefined ? Boolean(patch.allDay) : Boolean(base.allDay);
 
   const occStartIso = new Date(occurrenceStartAt).toISOString();
+  const instance = expandRecurringEvent(base, new Date(occStartIso), new Date(occStartIso))
+    .find(event => event.startAt === occStartIso);
+  if (!instance) throw Object.assign(new Error('invalid_occurrence'), { status: 400 });
   const startAt = patch.startAt !== undefined ? new Date(patch.startAt).toISOString() : occStartIso;
-  const endAt = patch.endAt !== undefined ? (patch.endAt ? new Date(patch.endAt).toISOString() : null) : null;
+  const endAt = patch.endAt !== undefined ? (patch.endAt ? new Date(patch.endAt).toISOString() : null) : instance.endAt;
+  validateSchedule({ startAt, endAt });
 
   const personsProvided = patch.personIds !== undefined || patch.personId !== undefined;
   const normalizedPersonIds = personsProvided
@@ -355,8 +272,7 @@ async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt,
 
   await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
 
-  await pool.query('BEGIN;');
-  try {
+  return calendarTransaction(async pool => {
     const primaryPersonId = normalizedPersonIds[0] ?? null;
     const result = await pool.query(
       `
@@ -399,12 +315,8 @@ async function patchEventOccurrence({ calendarId, userId, id, occurrenceStartAt,
       [calendarId, id, occStartIso, replacementId]
     );
 
-    await pool.query('COMMIT;');
-    return getEventById({ calendarId, id: replacementId });
-  } catch (e) {
-    await pool.query('ROLLBACK;');
-    throw e;
-  }
+    return getEventById({ pool, calendarId, id: replacementId });
+  });
 }
 
 async function insertEvent({
@@ -420,8 +332,12 @@ async function insertEvent({
   personId,
   personIds,
   recurrence,
+  recurrenceInterval = 1,
+  recurrenceUntil = null,
+  recurrenceTimeZone = null,
 }) {
   const pool = getPool();
+  validateSchedule({ startAt, endAt, recurrence, recurrenceInterval, recurrenceUntil, recurrenceTimeZone });
 
   const normalizedPersonIds = normalizePersonIds({ personIds, personId });
 
@@ -437,16 +353,13 @@ async function insertEvent({
   await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
 
   const recurrenceFreq = recurrence ?? null;
-  const recurrenceInterval = 1;
-  const recurrenceUntil = null;
 
-  await pool.query('BEGIN;');
-  try {
+  return calendarTransaction(async pool => {
     const primaryPersonId = normalizedPersonIds[0] ?? null;
     const result = await pool.query(
       `
-      INSERT INTO events (calendar_id, user_id, title, description, location, start_at, end_at, all_day, tag_id, person_id, recurrence_freq, recurrence_interval, recurrence_until)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      INSERT INTO events (calendar_id, user_id, title, description, location, start_at, end_at, all_day, tag_id, person_id, recurrence_freq, recurrence_interval, recurrence_until, recurrence_time_zone)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING id;
       `,
       [
@@ -463,6 +376,7 @@ async function insertEvent({
         recurrenceFreq,
         recurrenceInterval,
         recurrenceUntil,
+        recurrenceTimeZone,
       ]
     );
 
@@ -473,62 +387,72 @@ async function insertEvent({
       }
     }
 
-    await pool.query('COMMIT;');
-    return getEventById({ calendarId, id: eventId });
-  } catch (e) {
-    await pool.query('ROLLBACK;');
-    throw e;
-  }
+    return getEventById({ pool, calendarId, id: eventId });
+  });
 }
 
 async function patchEvent({ calendarId, userId, id, patch }) {
-  const pool = getPool();
+  return calendarTransaction(async pool => {
+    const locked = await pool.query('SELECT * FROM events WHERE id=$1 AND calendar_id=$2 FOR UPDATE', [id, calendarId]);
+    if (!locked.rowCount) return null;
+    const row = locked.rows[0];
+    const removing = patch.recurrence === null;
+    const effective = {
+      startAt: patch.startAt ?? new Date(row.start_at).toISOString(),
+      endAt: patch.endAt === undefined ? row.end_at : patch.endAt,
+      recurrence: patch.recurrence === undefined ? row.recurrence_freq : patch.recurrence,
+      recurrenceInterval: patch.recurrenceInterval ?? (removing ? 1 : row.recurrence_interval),
+      recurrenceUntil: patch.recurrenceUntil === undefined ? (removing ? null : row.recurrence_until) : patch.recurrenceUntil,
+      recurrenceTimeZone: patch.recurrenceTimeZone === undefined ? (removing ? null : row.recurrence_time_zone) : patch.recurrenceTimeZone,
+    };
+    validateSchedule(effective);
 
-  const personsProvided = patch.personIds !== undefined || patch.personId !== undefined;
-  const normalizedPersonIds = personsProvided
-    ? normalizePersonIds({ personIds: patch.personIds, personId: patch.personId })
-    : null;
+    const personsProvided = patch.personIds !== undefined || patch.personId !== undefined;
+    const normalizedPersonIds = personsProvided
+      ? normalizePersonIds({ personIds: patch.personIds, personId: patch.personId })
+      : null;
 
-  const fields = [];
-  const values = [];
+    const fields = [];
+    const values = [];
 
-  function add(field, value) {
-    values.push(value);
-    fields.push(`${field} = $${values.length}`);
-  }
-
-  if (patch.title !== undefined) add('title', patch.title);
-  if (patch.description !== undefined) add('description', patch.description ?? null);
-  if (patch.location !== undefined) add('location', patch.location ?? null);
-  if (patch.startAt !== undefined) add('start_at', new Date(patch.startAt).toISOString());
-  if (patch.endAt !== undefined) add('end_at', patch.endAt ? new Date(patch.endAt).toISOString() : null);
-  if (patch.allDay !== undefined) add('all_day', Boolean(patch.allDay));
-  if (patch.tagId !== undefined) {
-    if (patch.tagId != null) {
-      const ok = await pool.query('SELECT 1 FROM tags WHERE id = $1 AND calendar_id = $2;', [patch.tagId, calendarId]);
-      if (ok.rowCount === 0) {
-        const err = new Error('invalid_tag');
-        err.status = 400;
-        throw err;
-      }
+    function add(field, value) {
+      values.push(value);
+      fields.push(`${field} = $${values.length}`);
     }
-    add('tag_id', patch.tagId ?? null);
-  }
 
-  if (personsProvided) {
-    await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
-    add('person_id', (normalizedPersonIds && normalizedPersonIds[0]) ?? null);
-  }
-  if (patch.recurrence !== undefined) add('recurrence_freq', patch.recurrence ?? null);
+    if (patch.title !== undefined) add('title', patch.title);
+    if (patch.description !== undefined) add('description', patch.description ?? null);
+    if (patch.location !== undefined) add('location', patch.location ?? null);
+    if (patch.startAt !== undefined) add('start_at', new Date(patch.startAt).toISOString());
+    if (patch.endAt !== undefined) add('end_at', patch.endAt ? new Date(patch.endAt).toISOString() : null);
+    if (patch.allDay !== undefined) add('all_day', Boolean(patch.allDay));
+    if (patch.tagId !== undefined) {
+      if (patch.tagId != null) {
+        const ok = await pool.query('SELECT 1 FROM tags WHERE id = $1 AND calendar_id = $2;', [patch.tagId, calendarId]);
+        if (ok.rowCount === 0) {
+          const err = new Error('invalid_tag');
+          err.status = 400;
+          throw err;
+        }
+      }
+      add('tag_id', patch.tagId ?? null);
+    }
 
-  if (fields.length === 0) {
-    return getEventById({ calendarId, id });
-  }
+    if (personsProvided) {
+      await assertPersonsBelongToCalendar({ pool, calendarId, personIds: normalizedPersonIds });
+      add('person_id', (normalizedPersonIds && normalizedPersonIds[0]) ?? null);
+    }
+    if (patch.recurrence !== undefined) add('recurrence_freq', effective.recurrence);
+    if (removing || patch.recurrenceInterval !== undefined) add('recurrence_interval', effective.recurrenceInterval);
+    if (removing || patch.recurrenceUntil !== undefined) add('recurrence_until', effective.recurrenceUntil);
+    if (removing || patch.recurrenceTimeZone !== undefined) add('recurrence_time_zone', effective.recurrenceTimeZone);
 
-  add('updated_at', new Date().toISOString());
+    if (fields.length === 0) {
+      return getEventById({ pool, calendarId, id });
+    }
 
-  await pool.query('BEGIN;');
-  try {
+    add('updated_at', new Date().toISOString());
+
     const result = await pool.query(
       `
       UPDATE events
@@ -540,7 +464,6 @@ async function patchEvent({ calendarId, userId, id, patch }) {
     );
 
     if (result.rowCount === 0) {
-      await pool.query('ROLLBACK;');
       return null;
     }
 
@@ -555,12 +478,8 @@ async function patchEvent({ calendarId, userId, id, patch }) {
       }
     }
 
-    await pool.query('COMMIT;');
-    return getEventById({ calendarId, id: eventId });
-  } catch (e) {
-    await pool.query('ROLLBACK;');
-    throw e;
-  }
+    return getEventById({ pool, calendarId, id: eventId });
+  });
 }
 
 async function removeEvent({ calendarId, id }) {

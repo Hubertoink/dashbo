@@ -22,6 +22,9 @@ const createSchema = z.object({
   personId: z.coerce.number().int().positive().optional().nullable(),
   personIds: z.array(z.coerce.number().int().positive()).max(20).optional().nullable(),
   recurrence: recurrenceFreq.optional().nullable(),
+  recurrenceInterval: z.number().int().min(1).max(2147483647).optional(),
+  recurrenceUntil: isoDateTime.optional().nullable(),
+  recurrenceTimeZone: z.string().min(1).max(128).optional().nullable(),
 });
 
 const updateSchema = createSchema.partial().extend({
@@ -44,6 +47,8 @@ eventsRouter.use(requireAuth);
 eventsRouter.use(attachUserContext);
 eventsRouter.get('/', listEvents);
 eventsRouter.post('/', validateBody(createSchema), createEvent);
+eventsRouter.post('/series', validateBody(createSchema), createEvent);
+eventsRouter.put('/series/:id', validateBody(updateSchema), updateEvent);
 eventsRouter.put('/:id', validateBody(updateSchema), updateEvent);
 eventsRouter.delete('/:id', deleteEvent);
 

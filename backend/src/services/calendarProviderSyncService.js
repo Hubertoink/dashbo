@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 
 const { getPool } = require('../db');
+const { allDayDates } = require('./eventRecurrence');
 const { listEventsBetween } = require('./eventsService');
 const { getValidAccessTokenForConnection } = require('./outlookService');
 const { getValidGoogleAccessTokenForConnection } = require('./googleService');
@@ -18,15 +19,6 @@ function payloadHash(payload) {
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-function pad2(value) {
-  return String(value).padStart(2, '0');
-}
-
-function dateOnly(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
-}
 
 function dateTimeUtc(value) {
   const date = new Date(value);
@@ -34,11 +26,6 @@ function dateTimeUtc(value) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-function addUtcDaysToDateOnly(value, days) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return dateOnly(new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days)));
-}
 
 function eventEndIso(event) {
   if (event.endAt) return dateTimeUtc(event.endAt);
@@ -47,10 +34,6 @@ function eventEndIso(event) {
   return dateTimeUtc(new Date(start.getTime() + 30 * 60 * 1000));
 }
 
-function allDayExclusiveEndDate(event) {
-  if (event.endAt) return addUtcDaysToDateOnly(event.endAt, 1);
-  return addUtcDaysToDateOnly(event.startAt, 1);
-}
 
 function syncKeyForEvent(event) {
   if (event.recurrence && event.occurrenceId) return `occurrence:${event.occurrenceId}`;
@@ -78,6 +61,7 @@ function normalizeEventForSync(event) {
     startAt: event.startAt,
     endAt: event.endAt,
     allDay: Boolean(event.allDay),
+    dates: event.allDay ? allDayDates(event.startAt, event.endAt, event.recurrence?.timeZone || event.parentTimeZone) : null,
   };
 }
 
@@ -95,8 +79,8 @@ function makeOutlookPayload(normalized) {
   };
 
   if (normalized.allDay) {
-    payload.start = { dateTime: `${dateOnly(normalized.startAt)}T00:00:00`, timeZone: 'UTC' };
-    payload.end = { dateTime: `${allDayExclusiveEndDate(normalized)}T00:00:00`, timeZone: 'UTC' };
+    payload.start = { dateTime: `${normalized.dates.start}T00:00:00`, timeZone: 'UTC' };
+    payload.end = { dateTime: `${normalized.dates.end}T00:00:00`, timeZone: 'UTC' };
   } else {
     payload.start = { dateTime: dateTimeUtc(normalized.startAt), timeZone: 'UTC' };
     payload.end = { dateTime: eventEndIso(normalized), timeZone: 'UTC' };
@@ -118,8 +102,8 @@ function makeGooglePayload(normalized) {
   };
 
   if (normalized.allDay) {
-    payload.start = { date: dateOnly(normalized.startAt) };
-    payload.end = { date: allDayExclusiveEndDate(normalized) };
+    payload.start = { date: normalized.dates.start };
+    payload.end = { date: normalized.dates.end };
   } else {
     payload.start = { dateTime: dateTimeUtc(normalized.startAt), timeZone: 'UTC' };
     payload.end = { dateTime: eventEndIso(normalized), timeZone: 'UTC' };
@@ -627,6 +611,7 @@ async function deleteCalendarSyncTarget({ calendarId, targetId }) {
 }
 
 module.exports = {
+  normalizeEventForSync, makeGooglePayload, makeOutlookPayload,
   enableCalendarSyncTarget,
   deleteCalendarSyncTarget,
   listCalendarSyncTargets,

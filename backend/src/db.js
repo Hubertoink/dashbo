@@ -178,6 +178,8 @@ async function initDb() {
     ADD COLUMN IF NOT EXISTS recurrence_until TIMESTAMPTZ;
   `);
 
+  await p.query('ALTER TABLE events ADD COLUMN IF NOT EXISTS recurrence_time_zone TEXT;');
+
   await p.query(`
     DO $$
     BEGIN

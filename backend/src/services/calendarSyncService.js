@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 
 const { getPool } = require('../db');
+const { civilTime, allDayDates } = require('./eventRecurrence');
+const zoneTable = require('./ical-timezones.json');
 
 function base64Url(buffer) {
   return buffer
@@ -149,20 +151,10 @@ function formatUtcDateTime(value) {
   return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}Z`;
 }
 
-function utcDateOnly(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-function addUtcDays(date, days) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days));
-}
-
-function formatUtcDate(value) {
-  const date = utcDateOnly(value);
-  if (!date) return '';
-  return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}`;
+function formatLocal(value, zone, dateOnly) {
+  const civil = civilTime(value, zone);
+  return dateOnly ? civil.toPlainDate().toString().replaceAll('-', '') :
+    civil.toString({ smallestUnit: 'second' }).replace(/[-:]/g, '');
 }
 
 function escapeText(value) {
@@ -191,12 +183,10 @@ function propertyLine(name, value) {
   return foldLine(`${name}:${value}`);
 }
 
-function allDayEndExclusive(event) {
-  const startDate = utcDateOnly(event.start_at);
-  if (!startDate) return null;
-  if (!event.end_at) return addUtcDays(startDate, 1);
-  const inclusiveEndDate = utcDateOnly(event.end_at);
-  return inclusiveEndDate ? addUtcDays(inclusiveEndDate, 1) : addUtcDays(startDate, 1);
+function timeZoneComponent(name) {
+  const index = zoneTable.zones[name.toLowerCase()];
+  if (!Number.isInteger(index)) throw new Error('Unbekannte iCalendar-Zeitzone');
+  return ['BEGIN:VTIMEZONE', 'TZID:' + name, zoneTable.observances[index], 'END:VTIMEZONE'].join('\r\n');
 }
 
 function recurrenceLine(event) {
@@ -204,10 +194,14 @@ function recurrenceLine(event) {
   if (frequency !== 'weekly' && frequency !== 'monthly') return null;
 
   const parts = [`FREQ=${frequency.toUpperCase()}`];
+  const anchor = civilTime(event.start_at, event.recurrence_time_zone).day;
+  if (frequency === 'monthly' && anchor > 28) {
+    parts.push('BYMONTHDAY=' + Array.from({ length: anchor - 27 }, (_, i) => 28 + i).join(','), 'BYSETPOS=-1');
+  }
   const interval = Number(event.recurrence_interval || 1);
   if (Number.isFinite(interval) && interval > 1) parts.push(`INTERVAL=${Math.round(interval)}`);
   if (event.recurrence_until) {
-    const until = event.all_day ? formatUtcDate(event.recurrence_until) : formatUtcDateTime(event.recurrence_until);
+    const until = event.all_day ? formatLocal(event.recurrence_until, event.recurrence_time_zone, true) : formatUtcDateTime(event.recurrence_until);
     if (until) parts.push(`UNTIL=${until}`);
   }
   return parts.join(';');
@@ -237,13 +231,16 @@ function renderEvent(event, calendarId, exceptionsByEventId) {
   if (description) lines.push(propertyLine('DESCRIPTION', escapeText(description)));
   if (event.location) lines.push(propertyLine('LOCATION', escapeText(event.location)));
 
+  const zone = event.recurrence_time_zone;
+  const kind = event.all_day ? ';VALUE=DATE' : zone ? ';TZID=' + zone : '';
+  const format = value => zone || event.all_day ? formatLocal(value, zone, event.all_day) : formatUtcDateTime(value);
   if (event.all_day) {
-    lines.push(foldLine(`DTSTART;VALUE=DATE:${formatUtcDate(event.start_at)}`));
-    const exclusiveEnd = allDayEndExclusive(event);
-    if (exclusiveEnd) lines.push(foldLine(`DTEND;VALUE=DATE:${formatUtcDate(exclusiveEnd)}`));
+    const dates = allDayDates(event.start_at, event.end_at, zone || event.parent_zone);
+    lines.push(propertyLine('DTSTART' + kind, dates.start.replaceAll('-', '')));
+    lines.push(propertyLine('DTEND' + kind, dates.end.replaceAll('-', '')));
   } else {
-    lines.push(propertyLine('DTSTART', formatUtcDateTime(event.start_at)));
-    if (event.end_at) lines.push(propertyLine('DTEND', formatUtcDateTime(event.end_at)));
+    lines.push(propertyLine('DTSTART' + kind, format(event.start_at)));
+    if (event.end_at) lines.push(propertyLine('DTEND' + kind, format(event.end_at)));
   }
 
   const recurrence = recurrenceLine(event);
@@ -252,10 +249,10 @@ function renderEvent(event, calendarId, exceptionsByEventId) {
   const exceptions = exceptionsByEventId.get(Number(event.id)) || [];
   if (exceptions.length > 0) {
     const values = exceptions
-      .map((exception) => (event.all_day ? formatUtcDate(exception) : formatUtcDateTime(exception)))
+      .map(format)
       .filter(Boolean);
     if (values.length > 0) {
-      const name = event.all_day ? 'EXDATE;VALUE=DATE' : 'EXDATE';
+      const name = 'EXDATE' + kind;
       lines.push(foldLine(`${name}:${values.join(',')}`));
     }
   }
@@ -280,6 +277,8 @@ async function listCalendarFeedEvents({ calendarId }) {
       e.recurrence_freq,
       e.recurrence_interval,
       e.recurrence_until,
+      e.recurrence_time_zone,
+      parent.recurrence_time_zone AS parent_zone,
       e.created_at,
       e.updated_at,
       t.name AS tag_name,
@@ -291,11 +290,13 @@ async function listCalendarFeedEvents({ calendarId }) {
         '[]'::json
       ) AS persons
     FROM events e
+    LEFT JOIN event_recurrence_exceptions x ON x.replacement_event_id=e.id AND x.calendar_id=e.calendar_id
+    LEFT JOIN events parent ON parent.id=x.event_id AND parent.calendar_id=e.calendar_id
     LEFT JOIN tags t ON t.id = e.tag_id AND t.calendar_id = e.calendar_id
     LEFT JOIN event_persons event_persons ON event_persons.event_id = e.id
     LEFT JOIN persons persons ON persons.id = event_persons.person_id AND persons.calendar_id = e.calendar_id
     WHERE e.calendar_id = $1
-    GROUP BY e.id, t.name
+    GROUP BY e.id, t.name, parent.recurrence_time_zone
     ORDER BY e.start_at ASC, e.id ASC;
     `,
     [calendarId]
@@ -343,6 +344,7 @@ async function renderCalendarIcs({ calendarId }) {
     propertyLine('X-WR-CALDESC', escapeText('Dashbo Termine')),
     propertyLine('REFRESH-INTERVAL;VALUE=DURATION', 'PT30M'),
     propertyLine('X-PUBLISHED-TTL', 'PT30M'),
+    ...Array.from(new Set(events.filter(e => !e.all_day && e.recurrence_time_zone).map(e => e.recurrence_time_zone)), timeZoneComponent),
     ...events.map((event) => renderEvent(event, calendarId, exceptionsByEventId)),
     'END:VCALENDAR',
   ];
@@ -351,6 +353,7 @@ async function renderCalendarIcs({ calendarId }) {
 }
 
 module.exports = {
+  renderEvent, timeZoneComponent,
   getCalendarSyncFeedStatus,
   enableCalendarSyncFeed,
   regenerateCalendarSyncFeed,
