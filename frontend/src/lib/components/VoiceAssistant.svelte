@@ -2,15 +2,18 @@
   import VoiceResponse from './VoiceResponse.svelte';
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { beforeNavigate } from '$app/navigation';
+  import { afterNavigate, beforeNavigate } from '$app/navigation';
   import { desktopRequest } from '$lib/desktop';
+  import { getStoredToken } from '$lib/api';
   import { createVoiceEvent, readVoiceDay, readNextVoiceEvent, voiceCalendarCatalog } from '$lib/voiceCalendar';
   import { prepareCalendarChange, chooseCalendarChange, applyCalendarChange, type CalendarChangeArgs, type CalendarChangeStep } from '$lib/voiceCalendarChange';
   import { isBinaryClarification, matchSpokenCalendarAnswer } from '$lib/voiceCalendarAnswer';
+  import { beginHue, replyHue, hueLabel, hueMemoryFresh, type HueCommand, type HuePrompt, type HueStep, type HueMemory } from '$lib/voiceHue';
   import { findMusic, playMusic, listMusicCrates, musoPlayback, type MusicQuery, type MusicSuggestion } from '$lib/stores/muso';
   import { crateSummary, listedCrateQuery, planMusic, exactChoice, type ListedCrates, type OfferedMusic, type PlayedMusic } from '$lib/voiceMusic';
   import { fieldVoiceLevel, updateFieldVoiceLevel } from '$lib/livingField/audio';
-  import { readVoiceAutoSend } from '$lib/voicePreferences';
+  import { readVoiceAutoSend, readWakeWordEnabled, wakeWordPreferenceEvent } from '$lib/voicePreferences';
+  import { getWakeWordStatus, listenForWakeWord, recordPcmCommand, type VoicePcmCapture } from '$lib/wakeWord';
   import { monitorSpeech } from '$lib/voiceActivity';
   import type { ToastVariant } from '$lib/stores/toast';
   import MicrophoneButton, { type VoicePhase } from './MicrophoneButton.svelte';
@@ -21,6 +24,8 @@
     | {name:'create_calendar_event'; args:Parameters<typeof createVoiceEvent>[0]}
     | {name:'propose_calendar_change'; args:CalendarChangeArgs}
     | {name:'calendar_prompt_reply'; args:{answer:string}}
+    | {name:'control_hue'; args:HueCommand}
+    | {name:'hue_prompt_reply'; args:{answer:string}}
     | {name:'list_music_crates'; args:Record<string,never>}
     | {name:'dismiss_music_offer'; args:Record<string,never>}
     | {name:'play_music'; args:{mode:'play'|'suggest';other:boolean;artist:string|null;genre:string|null;album:string|null;room:string|null;year:number|null;category:'new'|'crates'|null;crateName:string|null}}
@@ -29,6 +34,7 @@
   type Turn = {role:'user'|'assistant';content:string};
   export let active = false;
   export let selectedDay: string;
+  export let profileId: string;
   export let onActivity: () => void;
   let phase: VoicePhase = 'ready';
   let context: Turn[] = [];
@@ -37,6 +43,9 @@
   let awaitingReply = false;
   let binaryClarification = false;
   let calendarPrompt: Exclude<CalendarChangeStep,{kind:'done'}> | null = null;
+  let huePrompt:HuePrompt|null = null;
+  let recentHue:HueMemory|null = null;
+  $: hueDialog = huePrompt ? {kind:'choose' as const,message:toastText,choices:huePrompt.choices.map((t,index)=>({id:String(index+1),label:hueLabel(t)}))} : null;
   let crateList: ListedCrates | null = null;
   let recorder: MediaRecorder | null = null;
   let stream: MediaStream | null = null;
@@ -54,12 +63,83 @@
   let revision = 0;
   let conversationDay = '';
   let speakerQuietAt = 0;
+  let conversationProfile = '';
+  let takingReply = false;
+  let openedAutomatically = false;
+  let replyHint = '';
+  const openedQuestions = new Set<string>();
+  let pcmSetup: AbortController | null = null;
+  let pcmCapture: VoicePcmCapture | null = null;
+  let wakeListener: AbortController | null = null;
+  let wakeEnabled = false;
+  let dashboardVisible = false;
+  let navigating = false;
+  let session: string | null = null;
+  let wakeTurn = false;
   let toastText = '';
   let toastAudioFailed = false;
   let toastVariant: ToastVariant = 'info';
   let toastTimer: ReturnType<typeof setTimeout>;
   $: active = phase !== 'ready' || awaitingReply;
   $: if (calendarPrompt && conversationDay !== selectedDay) cancel();
+  $: if (conversationProfile && conversationProfile !== profileId) cancel();
+  $: armWakeWord(phase === 'ready' && wakeEnabled && dashboardVisible, profileId);
+
+  function stopWakeListener() {
+    wakeListener?.abort();
+    wakeListener = null;
+  }
+  function wakeSessionValid() {
+    return dashboardVisible && !document.hidden && !!session &&
+      getStoredToken() === session && readWakeWordEnabled(profileId);
+  }
+  function armWakeWord(arm: boolean, profile: string) {
+    stopWakeListener();
+    if (!arm) return;
+    const listener = new AbortController();
+    wakeListener = listener;
+    const valid = () => !listener.signal.aborted && profile === profileId && phase === 'ready' && wakeSessionValid();
+    let retried = false;
+    const failed = (err: Error) => {
+      if (!valid()) return;
+      notify(err.message || 'Die Aktivierungswort-Erkennung wurde unterbrochen.', 'error');
+      if (retried || !err.message.startsWith('Die Audioeingabe konnte nicht starten.')) return;
+      const retry = (event: Event) => {
+        if (!event.isTrusted || !valid()) return;
+        if (event instanceof PointerEvent && event.type === 'pointerdown' && event.pointerType !== 'mouse') return;
+        retried = true;
+        for (const name of gestures) window.removeEventListener(name, retry, true);
+        // Unlock this very context while the activating gesture is still on the stack.
+        try {
+          const device = new AudioContext();
+          void device.resume().catch(() => {});
+          clearToast();
+          void listenForWakeWord(listener.signal, detected, failed, device).catch(failed);
+        } catch { notify('Die Audioeingabe konnte nicht gestartet werden.', 'error'); }
+      };
+      const gestures = ['pointerdown', 'pointerup', 'keydown'];
+      for (const name of gestures) window.addEventListener(name, retry, {capture:true, signal:listener.signal});
+    };
+    const detected = (capture: VoicePcmCapture) => {
+      if (!valid() || capture.signal.aborted) {
+        capture.stop();
+        void capture.context.close().catch(() => {});
+        return;
+      }
+      startFromWake(capture);
+    };
+    async function listen() {
+      if (!valid()) return;
+      const [model, config] = await Promise.all([getWakeWordStatus(), desktopRequest<{configured:boolean}>('/desktop/voice/config')]);
+      if (!valid() || !model.trained || !config.configured) return;
+      // Wait until the physical speaker queue has drained before reopening input.
+      const drain = speakerQuietAt - performance.now();
+      if (drain > 0) await new Promise<void>(resolve => setTimeout(resolve, drain));
+      if (!valid()) return;
+      await listenForWakeWord(listener.signal, detected, failed);
+    }
+    void listen().catch(failed);
+  }
 
   function post<T>(action: string, value: unknown) {
     return desktopRequest<T>('/desktop/voice/' + action, {method:'POST', body:JSON.stringify(value)});
@@ -144,14 +224,23 @@
     detector = null;
     pauseProgress = 0;
     automatic = false;
+    takingReply = false;
+    openedAutomatically = false;
     if (recorder) {
       recorder.onstop = recorder.onerror = recorder.ondataavailable = null;
       if (recorder.state === 'recording') recorder.stop();
     }
     recorder = null;
+    if (pcmCapture) {
+      pcmCapture.signal.removeEventListener('abort', pcmInputLost);
+      pcmCapture.stop();
+      pcmCapture = null;
+    }
+    pcmSetup?.abort();
+    pcmSetup = null;
     inputNode?.disconnect();
     inputNode = null;
-    stream?.getTracks().forEach(track => track.stop());
+    stream?.getTracks().forEach(track => { track.onended = null; track.stop(); });
     stream = null;
     stopMeter();
   }
@@ -181,14 +270,24 @@
     offered = null;
     playedMusic = null;
     calendarPrompt = null;
+    huePrompt = null;
+    recentHue = null;
     binaryClarification = false;
     awaitingReply = false;
     crateList = null;
     phase = 'ready';
+    wakeTurn = false;
+    conversationProfile = '';
+    openedQuestions.clear();
+    replyHint = '';
   }
-  async function say(text: string, current: number) {
+  function sameConversation() {
+    return dashboardVisible && !document.hidden && !navigating && !!session && getStoredToken() === session &&
+      profileId === conversationProfile && (!wakeTurn || wakeSessionValid());
+  }
+  async function say(text: string, current: number, question: boolean) {
     const device = audioContext;
-    if (!device) return;
+    if (!device) throw new Error('Sprachausgabe nicht verfügbar.');
     const {audio,mime} = await post<{audio:string;mime:string}>('speak', {text});
     if (current !== revision) return;
     if (!['audio/mpeg', 'audio/wav'].includes(mime) || !audio) throw new Error('Ungültige Sprachausgabe.');
@@ -203,9 +302,15 @@
     measure(source, true);
     source.onended = () => {
       if (current !== revision || output !== source) return;
-      source.disconnect(); allowOutputToDrain(); output = null; stopMeter(); phase = 'ready';
+      source.disconnect(); allowOutputToDrain(); output = null; stopMeter();
       onActivity();
-      void device.suspend().catch(() => {});
+      if (question && awaitingReply && sameConversation() && !openedQuestions.has(text)) {
+        openedQuestions.add(text);
+        void start(true);
+      } else {
+        phase = 'ready';
+        void device.suspend().catch(() => {});
+      }
     };
     source.start();
     dismissToastLater();
@@ -214,7 +319,8 @@
     if (current !== revision) return;
     const feedback = notify(message, variant, true);
     phase = 'speaking';
-    try { await say(feedback, current); }
+    replyHint = '';
+    try { await say(feedback, current, variant !== 'error' && awaitingReply); }
     catch {
       if (current !== revision) return;
       stopOutput();
@@ -228,6 +334,9 @@
     const clean = name.trim();
     return clean.length <= limit ? clean : clean.slice(0,limit-1).replace(/[\uD800-\uDBFF]$/u,'').trimEnd() + '…';
   }
+  function canChooseReply() {
+    return phase === 'ready' || phase === 'speaking' || (takingReply && (phase === 'starting' || phase === 'listening'));
+  }
   async function playConfirmed(query: MusicQuery, scope: MusicQuery, pair: OfferedMusic|null, user: string, current: number) {
     const record = await playMusic(query);
     if (current !== revision) return;
@@ -238,8 +347,9 @@
   }
   async function pickOffer(item: MusicSuggestion) {
     const pair = offered;
-    if (!pair || !pair.items.includes(item) || !['ready','speaking'].includes(phase)) return;
+    if (!pair || !pair.items.includes(item) || !canChooseReply()) return;
     const current = ++revision;
+    releaseInput();
     stopOutput();
     clearToast();
     awaitingReply = false;
@@ -257,9 +367,10 @@
   }
   async function answerCalendarPrompt(choice: string, spokenRevision?: number) {
     const pending = calendarPrompt;
-    if (!pending || (spokenRevision === undefined && phase !== 'ready' && phase !== 'speaking')) return;
+    if (!pending || (spokenRevision === undefined && !canChooseReply())) return;
     if (spokenRevision !== undefined && spokenRevision !== revision) return;
     const current = ++revision;
+    releaseInput();
     stopOutput();
     calendarPrompt = null;
     awaitingReply = false;
@@ -280,14 +391,35 @@
     }
   }
   function answerClarification(answer: 'Ja' | 'Nein') {
-    if (!binaryClarification || !awaitingReply || (phase !== 'ready' && phase !== 'speaking')) return;
+    if (!binaryClarification || !awaitingReply || !canChooseReply()) return;
     const current = ++revision;
     stopOutput();
     void run(answer, current);
   }
+  async function showHue(step:HueStep,current:number) {
+    if (step.changed) window.dispatchEvent(new Event('dashbo:hue-changed'));
+    if (current !== revision || !sameConversation()) return;
+    recentHue=step.changed && step.target ? {target:step.target,at:Date.now()} : null;
+    huePrompt=step.prompt;
+    awaitingReply=!!huePrompt;
+    await respond(step.message,step.changed?'success':'info',current);
+  }
+  async function pickHue(id:string) {
+    const pending=huePrompt;
+    if (!pending || !canChooseReply()) return;
+    const current=++revision;
+    releaseInput();
+    stopOutput();
+    phase='acting';
+    huePrompt=null;
+    awaitingReply=false;
+    try { await showHue(await replyHue(pending,id,desktopRequest,()=>current===revision && sameConversation()),current); }
+    catch(e) { if (current===revision) await respond(e instanceof Error ? e.message : String(e),'error',current); }
+  }
   async function run(input: Blob | 'Ja' | 'Nein', current: number) {
     releaseInput();
     phase = 'processing';
+    const currentTurn = () => current === revision && sameConversation();
     try {
       if (typeof input !== 'string' && !input.size) throw new Error('Die Aufnahme enthält keinen Ton.');
       const request = typeof input === 'string' ? {typedAnswer:input} : {audio:await new Promise<string>((resolve, reject) => {
@@ -295,16 +427,25 @@
         reader.onload = () => resolve(String(reader.result).split(',')[1]);
         reader.onerror = () => reject(new Error('Die Aufnahme konnte nicht gelesen werden.'));
         reader.readAsDataURL(input);
-      }), format:input.type.includes('mp4') ? 'mp4' : input.type.includes('ogg') ? 'ogg' : 'webm'};
-      if (current !== revision) return;
+      }), format:input.type === 'audio/wav' ? 'wav' : input.type.includes('mp4') ? 'mp4' : input.type.includes('ogg') ? 'ogg' : 'webm'};
+      if (!currentTurn()) return;
       const pending = calendarPrompt;
-      const catalog = pending ? null : await voiceCalendarCatalog();
-      if (current !== revision) return;
+      const pendingHue = huePrompt;
+      const catalog = pending || pendingHue ? null : await voiceCalendarCatalog();
+      if (!currentTurn()) return;
       const musicContext = {offers:Boolean(offered || playedMusic?.pair),offerCount:offered?.items.length ?? 0,played:Boolean(playedMusic)};
-      const reply = await post<Reply>('command', {...request,context,catalog,selectedDate:conversationDay,musicContext,calendarReply:pending?.kind});
-      if (current !== revision) return;
+      const reply = await post<Reply>('command', {...request,context,catalog,selectedDate:conversationDay,musicContext,calendarReply:pending?.kind,hueReply:!!pendingHue,hueContext:hueMemoryFresh(recentHue)});
+      if (!currentTurn()) return;
       phase = 'acting';
       const {action} = reply;
+      if (action.name!=='control_hue' && action.name!=='hue_prompt_reply') recentHue=null;
+      if (pendingHue) {
+        if (pendingHue !== huePrompt || action.name !== 'hue_prompt_reply') return;
+        huePrompt=null;
+        awaitingReply=false;
+        await showHue(await replyHue(pendingHue,action.args.answer,desktopRequest,currentTurn),current);
+        return;
+      }
       if (pending) {
         if (pending !== calendarPrompt) return;
         const choice = action.name === 'calendar_prompt_reply' ? matchSpokenCalendarAnswer(action.args.answer, pending) : null;
@@ -329,6 +470,12 @@
         if (action.name !== 'play_music') playedMusic = null;
         let message: string;
         if (action.name === 'dismiss_music_offer') message = 'In Ordnung.';
+        else if (action.name === 'control_hue') {
+          const previous=recentHue;
+          recentHue=null;
+          await showHue(await beginHue(action.args,reply.transcript,desktopRequest,currentTurn,previous),current);
+          return;
+        }
         else if (action.name === 'read_calendar_day') message = await readVoiceDay(action.args.date);
         else if (action.name === 'next_calendar_event') message = await readNextVoiceEvent();
         else if (action.name === 'create_calendar_event') message = await createVoiceEvent(action.args, catalog?.calendarId);
@@ -388,13 +535,107 @@
       if (current === revision) await respond(e instanceof Error ? e.message : String(e), 'error', current);
     }
   }
-  async function start() {
+  function monitorInput(device: AudioContext, source: MediaStreamAudioSourceNode, current: number) {
+    const recording = () => current === revision && (pcmCapture !== null || recorder?.state === 'recording');
+    timer = setTimeout(() => {
+      if (!recording()) return;
+      if (openedAutomatically && (!automatic || !detector?.heard)) discardRecording('Antwortzeit abgelaufen.');
+      else if (!automatic || detector?.heard) finishRecording();
+      else discardRecording('Das Aufnahmelimit von 45 Sekunden ist erreicht.');
+    },45000);
+    if (!automatic && !openedAutomatically) return;
+    detector = monitorSpeech(device, source, {
+      progress: fraction => { pauseProgress = fraction; },
+      end: result => {
+        if (!recording()) return;
+        if (result === 'discard') discardRecording('Ich habe keine Sprache gehört.');
+        else if (automatic) finishRecording();
+      },
+      unavailable: () => {
+        if (!recording()) return;
+        if (openedAutomatically) {
+          discardRecording('Sprachpausenerkennung nicht verfügbar. Tippe auf „Antwort sprechen“.');
+          return;
+        }
+        automatic = false; pauseProgress = 0; phase = 'listening';
+        notify('Pausenerkennung nicht verfügbar. Tippe zum Senden erneut.', 'info');
+      }
+    }, pcmCapture ?? undefined);
+    return detector.ready;
+  }
+  function pcmInputLost() {
+    if (pcmCapture) discardRecording('Die Mikrofonaufnahme wurde unterbrochen.');
+  }
+  function startFromWake(capture: VoicePcmCapture) {
     const current = ++revision;
+    conversationProfile = profileId;
+    openedQuestions.clear();
+    replyHint = '';
+    pcmCapture = capture;
+    wakeTurn = true;
+    capture.signal.addEventListener('abort', pcmInputLost, {once:true});
+    if (audioContext && audioContext !== capture.context) void audioContext.close().catch(() => {});
+    audioContext = capture.context;
+    takingReply = awaitingReply;
+    if (!takingReply) clearToast();
+    if (!awaitingReply && !crateList) conversationDay = selectedDay;
+    automatic = readVoiceAutoSend();
+    phase = 'listening';
+    try {
+      // This is the already-running stream, including the worklet's pre-roll.
+      // The endpoint attaches immediately, before any async UI/config work.
+      void monitorInput(capture.context, capture.source, current);
+      measure(capture.source, false);
+      onActivity();
+    } catch { discardRecording('Die Mikrofonaufnahme konnte nicht gestartet werden.'); }
+  }
+  function startEncodedRecording(audio: MediaStream, current: number): MediaRecorder | null {
+    if (typeof MediaRecorder !== 'function') return null;
+    for (const mimeType of ['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus']) {
+      let rec: MediaRecorder | undefined;
+      try {
+        if (!MediaRecorder.isTypeSupported(mimeType)) continue;
+        rec = new MediaRecorder(audio, {mimeType,audioBitsPerSecond:48000});
+        const chunks: Blob[] = [];
+        const format = rec.mimeType || mimeType;
+        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+        rec.onstop = () => {
+          if (current !== revision) return;
+          if (phase === 'processing') void run(new Blob(chunks,{type:format}),current);
+          else discardRecording('Die Aufnahme wurde unterbrochen.');
+        };
+        rec.onerror = () => { if (current === revision) discardRecording('Die Aufnahme wurde unterbrochen.'); };
+        rec.start();
+        return rec;
+      } catch {
+        if (rec) {
+          rec.onstop = rec.onerror = rec.ondataavailable = null;
+          if (rec.state === 'recording') rec.stop();
+        }
+      }
+    }
+    return null;
+  }
+
+  async function start(followup = false) {
+    stopWakeListener();
+    if (!followup) {
+      wakeTurn = false;
+      conversationProfile = profileId;
+      openedQuestions.clear();
+    }
+    const current = ++revision;
+    takingReply = awaitingReply;
+    openedAutomatically = followup;
+    replyHint = '';
     automatic = readVoiceAutoSend();
     stopOutput();
     if (!awaitingReply && !crateList) conversationDay = selectedDay;
-    clearToast();
+    if (!takingReply) clearToast();
     phase = 'starting';
+    if (followup) timer = setTimeout(() => {
+      if (current === revision && phase === 'starting') discardRecording('Das Mikrofon war nicht rechtzeitig bereit.');
+    }, 8000);
     try {
       // Resume during the gesture so that later asynchronous speech can play in WebView2.
       const device = audioContext ??= new AudioContext();
@@ -403,66 +644,92 @@
       const config = await desktopRequest<{configured:boolean}>('/desktop/voice/config');
       if (current !== revision) return;
       if (!config.configured) {
+        releaseInput();
         phase = 'ready';
         void device.suspend().catch(() => {});
         notify('Hinterlege unter Einstellungen → Sprachsteuerung deinen OpenAI-API-Schlüssel.', 'info');
         return;
       }
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') throw new Error('Diese App kann nicht auf das Mikrofon zugreifen.');
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Diese App kann nicht auf das Mikrofon zugreifen.');
       const drain = speakerQuietAt - performance.now();
       if (drain > 0) {
         await new Promise<void>(resolve => setTimeout(resolve, drain));
         if (current !== revision) return;
       }
       const audio = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
-      if (current !== revision) { audio.getTracks().forEach(t => t.stop()); return; }
-      stream = audio;
-      const mimeType = ['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
-      if (!mimeType) throw new Error('Keine unterstützte Mikrofonaufnahme verfügbar.');
-      const rec = new MediaRecorder(audio, {mimeType,audioBitsPerSecond:48000});
-      const chunks: Blob[] = [];
-      rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-      rec.onstop = () => {
-        if (current !== revision) return;
-        if (phase === 'processing') void run(new Blob(chunks,{type:rec.mimeType}),current);
-        else discardRecording('Die Aufnahme wurde unterbrochen.');
-      };
-      rec.onerror = () => { if (current === revision) { cancel(); notify('Die Aufnahme wurde unterbrochen.', 'error'); } };
-      recorder = rec;
-      inputNode = device.createMediaStreamSource(audio);
-      measure(inputNode, false);
-      rec.start();
-      timer = setTimeout(() => {
-        if (!automatic || detector?.heard) finishRecording();
-        else discardRecording('Das Aufnahmelimit von 45 Sekunden ist erreicht.');
-      },45000);
-      if (automatic) {
-        detector = monitorSpeech(device, inputNode, {
-          progress: fraction => { pauseProgress = fraction; },
-          end: result => {
-            if (current !== revision || rec.state !== 'recording') return;
-            if (result === 'send') finishRecording();
-            else discardRecording('Ich habe keine Sprache gehört.');
-          },
-          unavailable: () => {
-            if (current !== revision || rec.state !== 'recording') return;
-            automatic = false; pauseProgress = 0; phase = 'listening';
-            notify('Pausenerkennung nicht verfügbar. Tippe zum Senden erneut.', 'info');
-          }
-        });
-        await detector.ready;
+      if (current !== revision || !sameConversation()) {
+        audio.getTracks().forEach(track => track.stop());
+        if (current === revision) cancel();
+        return;
       }
-      if (current === revision && rec.state === 'recording') phase = 'listening';
+      stream = audio;
+      const preferPcm = /^Linux/i.test(navigator.platform);
+      if (!preferPcm) recorder = startEncodedRecording(audio, current);
+      if (!recorder) {
+        const setup = pcmSetup = new AbortController();
+        try {
+          const capture = await recordPcmCommand(setup, device, audio);
+          if (current !== revision || !sameConversation()) {
+            capture.stop();
+            if (current === revision) cancel();
+            return;
+          }
+          if (capture.signal.aborted) throw new Error('Die Mikrofonaufnahme wurde unterbrochen.');
+          pcmCapture = capture;
+          capture.signal.addEventListener('abort', pcmInputLost, {once:true});
+          inputNode = capture.source;
+        } catch (e) {
+          if (current !== revision) return;
+          if (setup.signal.aborted) throw e;
+          setup.abort();
+          if (preferPcm) recorder = startEncodedRecording(audio, current);
+          if (!recorder) throw new Error('Das Mikrofon ist erreichbar, aber die Audioaufnahme konnte nicht gestartet werden.');
+        } finally {
+          if (pcmSetup === setup) pcmSetup = null;
+        }
+      }
+      clearTimeout(timer);
+      if (recorder) {
+        inputNode = device.createMediaStreamSource(audio);
+        for (const track of audio.getAudioTracks()) {
+          track.onended = () => { if (current === revision) discardRecording('Die Mikrofonaufnahme wurde unterbrochen.'); };
+        }
+      }
+      if (!inputNode) throw new Error('Das Mikrofon ist nicht verfügbar.');
+      measure(inputNode, false);
+      await monitorInput(device, inputNode, current);
+      if (current === revision && (pcmCapture || recorder?.state === 'recording')) phase = 'listening';
     } catch (e) {
       if (current !== revision) return;
       releaseInput(); phase = 'ready';
       void audioContext?.suspend().catch(() => {});
-      const message = e instanceof DOMException && e.name === 'NotAllowedError' ? 'Der Mikrofonzugriff wurde nicht erlaubt.' : e instanceof Error ? e.message : String(e);
-      notify(message, 'error');
+      const inputErrors: Record<string,string> = {
+        NotAllowedError:'Der Mikrofonzugriff wurde nicht erlaubt.',
+        NotFoundError:'Es wurde kein Mikrofon gefunden.',
+        NotReadableError:'Das Mikrofon konnte nicht geöffnet werden. Prüfe das Eingabegerät in den Sound-Einstellungen.'
+      };
+      const message = e instanceof Error ? inputErrors[e.name] ?? e.message : String(e);
+      if (awaitingReply) replyHint = message;
+      else notify(message, 'error');
     }
   }
   function finishRecording() {
-    if (recorder?.state === 'recording') {
+    if (pcmCapture) {
+      const capture = pcmCapture;
+      pcmCapture = null;
+      capture.signal.removeEventListener('abort', pcmInputLost);
+      clearTimeout(timer);
+      detector?.stop();
+      try {
+        if (!sameConversation()) {
+          capture.stop(); cancel(); return;
+        }
+        void run(capture.finish(), revision);
+      } catch {
+        capture.stop();
+        discardRecording('Die Aufnahme wurde unterbrochen.');
+      }
+    } else if (recorder?.state === 'recording') {
       clearTimeout(timer);
       detector?.stop();
       phase = 'processing';
@@ -470,11 +737,14 @@
     }
   }
   function discardRecording(message: string) {
+    const keepQuestion = takingReply && awaitingReply;
     revision++;
     releaseInput();
     phase = 'ready';
+    wakeTurn = false;
     void audioContext?.suspend().catch(() => {});
-    notify(message, 'info');
+    if (keepQuestion) replyHint = message;
+    else notify(message, 'info');
   }
   function toggle() {
     onActivity();
@@ -482,12 +752,37 @@
     else if (phase === 'starting' || phase === 'processing') cancel();
     else if (phase !== 'acting') void start();
   }
-  beforeNavigate(cancel);
+  function leaveDashboard() {
+    dashboardVisible = false;
+    stopWakeListener();
+    cancel();
+  }
+  beforeNavigate(() => { navigating = true; leaveDashboard(); });
+  afterNavigate(() => {
+    navigating = false;
+    if (session && getStoredToken() === session && !document.hidden) dashboardVisible = true;
+  });
   onMount(() => {
-    const hidden = () => { if (document.hidden) cancel(); };
-    const profileChanged = (event: StorageEvent) => {
-      if (event.key === 'dashbo_token' || event.key === null) cancel();
+    session = getStoredToken();
+    const preferenceChanged = () => {
+      wakeEnabled = readWakeWordEnabled(profileId);
+      if (!wakeEnabled) {
+        stopWakeListener();
+        if (wakeTurn) cancel();
+      }
     };
+    const sessionChanged = () => {
+      if (getStoredToken() !== session) { session = null; leaveDashboard(); }
+    };
+    const hidden = () => {
+      if (document.hidden) leaveDashboard();
+      else if (!navigating && session && getStoredToken() === session) { preferenceChanged(); dashboardVisible = true; }
+    };
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === 'dashbo_token' || event.key === null) sessionChanged();
+      if (event.key === 'dashbo_voice_wake_word:' + profileId || event.key === null) preferenceChanged();
+    };
+    hidden();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && (phase !== 'ready' || awaitingReply) && phase !== 'acting' && !document.querySelector('dialog:modal')) {
         event.preventDefault(); cancel();
@@ -495,21 +790,27 @@
     };
     document.addEventListener('visibilitychange', hidden);
     document.addEventListener('keydown', escape);
-    window.addEventListener('storage', profileChanged);
+    window.addEventListener('storage', storageChanged);
+    window.addEventListener('dashbo:session-changed', sessionChanged);
+    window.addEventListener(wakeWordPreferenceEvent, preferenceChanged);
     return () => {
       document.removeEventListener('visibilitychange',hidden);
       document.removeEventListener('keydown',escape);
-      window.removeEventListener('storage',profileChanged);
-      cancel();
+      window.removeEventListener('storage',storageChanged);
+      window.removeEventListener('dashbo:session-changed',sessionChanged);
+      window.removeEventListener(wakeWordPreferenceEvent,preferenceChanged);
+      leaveDashboard();
     };
   });
 </script>
 
 <MicrophoneButton {toggle} {phase} {waveLine} {automatic} {pauseProgress} followup={awaitingReply || Boolean(crateList)}
-  responding={Boolean((calendarPrompt || awaitingReply) && (toastText || calendarPrompt?.message) && (phase === 'speaking' || phase === 'ready'))}>
-  <VoiceResponse prompt={calendarPrompt} text={toastText} variant={toastVariant} audioFailed={toastAudioFailed}
-    binary={binaryClarification} albums={offered?.items ?? []} speaking={phase === 'speaking'} {waveLine}
-    chooseAlbum={pickOffer} chooseCalendar={answerCalendarPrompt} answer={answerClarification} record={toggle} close={cancel} />
+  responding={Boolean((calendarPrompt || awaitingReply) && (toastText || calendarPrompt?.message) &&
+    (phase === 'speaking' || phase === 'ready' || (takingReply && (phase === 'starting' || phase === 'listening'))))}>
+  <VoiceResponse prompt={hueDialog ?? calendarPrompt} choiceLabel={hueDialog ? 'Hue-Ziel auswählen' : 'Auswahl zum Termin'}
+    text={toastText} variant={toastVariant} audioFailed={toastAudioFailed}
+    binary={binaryClarification} albums={offered?.items ?? []} {phase} {replyHint} {waveLine}
+    chooseAlbum={pickOffer} chooseCalendar={huePrompt ? pickHue : answerCalendarPrompt} answer={answerClarification} record={toggle} close={cancel} />
 </MicrophoneButton>
 <div use:portal class="voice-status">
   {#if toastText && !awaitingReply && !calendarPrompt}

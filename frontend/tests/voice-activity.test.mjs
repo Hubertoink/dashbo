@@ -29,7 +29,7 @@ async function until(predicate) {
   assert.ok(predicate());
 }
 
-function fixture() {
+function fixture(capture) {
   const received = [], decisions = [], progress = [];
   let disconnected = false, released = 0, failures = 0, node, resolveModel;
   const context = {audioWorklet:{addModule:async file => assert.equal(file, '/voice-vad/vad.worklet.bundle.min.js')}};
@@ -41,7 +41,7 @@ function fixture() {
   globalThis.fixtureModel = new Promise(resolve => {resolveModel=resolve;});
   const listener = monitorSpeech(context, source, {
     progress: value => progress.push(value), end: result => decisions.push(result), unavailable: () => failures++
-  });
+  }, capture);
   return {
     listener, decisions, progress, received,
     get disconnected(){return disconnected;}, get released(){return released;}, get failures(){return failures;},
@@ -66,6 +66,22 @@ test('a cold classifier receives the earliest worklet frames in order and sends 
   f.listener.stop();
   assert.equal(f.released,1);
   assert.equal(f.disconnected,true);
+});
+
+test('a short command entirely inside wake recognition latency reaches the pause detector', async () => {
+  let frames;
+  const capture = {
+    pendingSpeech: [1, 1, 1].map(() => new Int16Array(512).fill(24576)),
+    onFrame(handler) { frames = handler; return () => { frames = null; }; }
+  };
+  const f = fixture(capture);
+  // The command is already over at handoff. Only silence follows it.
+  for (let i = 0; i < 47; i++) frames(new Int16Array(512));
+  f.load();
+  await until(() => f.decisions.length > 0);
+  assert.deepEqual(f.received, [0.75, 0.75, 0.75, ...Array(47).fill(0)]);
+  assert.deepEqual(f.decisions, ['send']);
+  assert.equal(frames, null);
 });
 
 test('cancellation during inference releases the session once, without an endpoint or fallback', async () => {

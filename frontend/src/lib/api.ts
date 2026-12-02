@@ -161,8 +161,10 @@ export function getStoredToken(): string | null {
 
 export function setToken(token: string | null) {
   if (typeof localStorage === 'undefined') return;
+  const previous = getToken();
   if (!token) localStorage.removeItem('dashbo_token');
   else localStorage.setItem('dashbo_token', token);
+  if (previous !== token && typeof window !== 'undefined') window.dispatchEvent(new Event('dashbo:session-changed'));
 }
 
 export function decodeJwtPayload<T = any>(token: string): T | null {

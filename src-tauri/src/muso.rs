@@ -372,6 +372,14 @@ fn launch(_app: &tauri::AppHandle) -> Result<(), String> {
     let mut command = Command::new(exe);
     #[cfg(target_os = "linux")]
     let mut command = linux_launch(_app)?;
+    // All dashboard launches start with an unmapped player. Only the explicit
+    // IPC "open" below may present it, even when requests arrive concurrently.
+    command.env("DASHBO_MUSO_BACKGROUND", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW for console/debug launchers
+    }
     *child = Some(
         command
             .spawn()

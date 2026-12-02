@@ -15,6 +15,7 @@
   import { fieldAppearance, fieldTextTone, type FieldAppearance } from '$lib/livingField/appearance';
   import { setLivingFieldAppearance } from '$lib/api';
   import { DEFAULT_BACKGROUND, pickPlannerBackground, rotatingPhotos } from '$lib/planner/preferences';
+  import { toDateInputValue } from '$lib/planner/quickAdd';
   import DashboardBackground from '$lib/components/DashboardBackground.svelte';
   import ScribbleWidget from '$lib/components/ScribbleWidget.svelte';
   import CalendarMonth, { type DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
@@ -22,6 +23,7 @@
   import WeekPlanner from '$lib/components/WeekPlanner.svelte';
   import ReadOnlyEventSheet from '$lib/components/ReadOnlyEventSheet.svelte';
   import EventsPanel from '$lib/components/EventsPanel.svelte';
+  import VoiceAssistant from '$lib/components/VoiceAssistant.svelte';
   import AddEventModal from '$lib/components/AddEventModal.svelte';
   import HueControlModal from '$lib/components/HueControlModal.svelte';
   import RecurringEditChoiceModal, { type RecurringEditScope } from '$lib/components/RecurringEditChoiceModal.svelte';
@@ -43,6 +45,7 @@
     type PersonDto,
     type TagColorKey,
     fetchSettings,
+    getStoredToken,
     fetchOutlookStatus,
     dismissRecurringSuggestion
   } from '$lib/api';
@@ -72,6 +75,22 @@
 
   let upcomingMode = false;
   let standbyMode = false;
+  let voiceProfileId = '';
+  let voiceAnchor: HTMLElement | null = null;
+  let agenda: EventsPanel;
+  let voiceActive = false;
+
+  // Keep the listener and current turn alive across both dashboard layouts.
+  function placeVoice(node: HTMLElement, anchor: HTMLElement | null) {
+    const standbyAnchor = node.parentElement!;
+    const update = (target: HTMLElement | null) => (target ?? standbyAnchor).append(node);
+    update(anchor);
+    return {update, destroy: () => node.remove()};
+  }
+  function voiceActivity() {
+    if (!standbyMode && !upcomingMode) agenda?.activatePanel();
+    scheduleStandby();
+  }
 
   let musicWidgetEnabled = false;
   let dashboardGlassBlurEnabled = false;
@@ -1072,15 +1091,24 @@
   onMount(() => {
     const refresh = () => { void loadEvents({ includeHolidays: false }); };
     window.addEventListener('dashbo:calendar-created', refresh);
-    return () => window.removeEventListener('dashbo:calendar-created', refresh);
+    const refreshLights = () => { if (hueEnabled) void loadHueLights(); };
+    window.addEventListener('dashbo:hue-changed', refreshLights);
+    return () => {
+      window.removeEventListener('dashbo:calendar-created', refresh);
+      window.removeEventListener('dashbo:hue-changed', refreshLights);
+    };
   });
 
   onMount(() => {
     void (async () => {
-      if (!(await resolveStoredUser())) {
+      const session = getStoredToken();
+      const me = await resolveStoredUser();
+      if (!me) {
         await goto(getLoginRedirectPath('/'));
         return;
       }
+      if (session !== getStoredToken()) return;
+      voiceProfileId = String(me.id);
 
       loadLocalWidgetToggles();
 
@@ -1188,7 +1216,7 @@
     editField = true;
     return;
   }
-  if ((standbyMode || upcomingMode) && !(event.target instanceof Element && event.target.closest('[data-muso-widget]'))) exitStandby();
+  if ((standbyMode || upcomingMode) && !(event.target instanceof Element && event.target.closest('[data-muso-widget], [data-voice-field]'))) exitStandby();
 }} />
 
 <div class="h-screen overflow-hidden relative bg-black" class:living-field-active={backgroundLivingFieldEnabled && tone === 'dark'}>
@@ -1580,6 +1608,9 @@
           </div>
           <div class={`${dashboardTextClasses} border-t border-white/10 ${dashboardGlassBlurEnabled ? 'glass-dashboard-blur' : 'glass-dashboard-flat'} h-full overflow-hidden`}>
             <EventsPanel
+              bind:this={agenda}
+              bind:voiceAnchor
+              {voiceActive}
               allowVoice={isDesktop() && !plannerOpen}
               {selectedDate}
               {monthAnchor}
@@ -1664,6 +1695,15 @@
   {/if}
 
 
+  {#if isDesktop() && voiceProfileId && !plannerOpen}
+    <div class="standby-voice-anchor" class:visible={voiceActive}>
+      <div use:placeVoice={standbyMode || upcomingMode ? null : voiceAnchor}>
+        <VoiceAssistant profileId={voiceProfileId} bind:active={voiceActive}
+          selectedDay={toDateInputValue(selectedDate)} onActivity={voiceActivity} />
+      </div>
+    </div>
+  {/if}
+
   <!-- Mobile fallback: show widgets above -->
   {#if !upcomingMode}
     <div class="relative z-10 md:hidden p-6 border-t border-white/10 glass">
@@ -1698,6 +1738,8 @@
 </div>
 
 <style>
+  .standby-voice-anchor { position: fixed; bottom: 1.5rem; right: 5.5rem; z-index: 40; visibility: hidden; }
+  .standby-voice-anchor.visible { visibility: visible; }
   .standby-layout {
     position: absolute;
     inset: 0;

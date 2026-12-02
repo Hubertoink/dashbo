@@ -2,9 +2,12 @@ use crate::store::{Profile, Result};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::{net::Ipv4Addr, time::Duration};
+mod targets;
+#[cfg(test)]
+mod tests;
 
 struct Bridge {
-    ip: Ipv4Addr,
+    origin: String,
     key: String,
     client: Client,
 }
@@ -22,9 +25,14 @@ fn bridge_client() -> Result<Client> {
 }
 impl Bridge {
     fn resource(&self, kind: &str) -> Result<Vec<Value>> {
+        let suffix = if kind.is_empty() {
+            String::new()
+        } else {
+            format!("/{kind}")
+        };
         let r: Value = self
             .client
-            .get(format!("https://{}/clip/v2/resource/{kind}", self.ip))
+            .get(format!("{}/clip/v2/resource{suffix}", self.origin))
             .header("hue-application-key", &self.key)
             .send()?
             .error_for_status()?
@@ -35,13 +43,22 @@ impl Bridge {
     fn update(&self, path: &str, data: &Value) -> Result<Value> {
         let r: Value = self
             .client
-            .put(format!("https://{}/clip/v2/resource/{path}", self.ip))
+            .put(format!("{}/clip/v2/resource/{path}", self.origin))
             .header("hue-application-key", &self.key)
             .json(data)
             .send()?
             .error_for_status()?
             .json()?;
         check(&r)?;
+        if !r["data"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["rid"]
+                    .as_str()
+                    .is_some_and(|id| path.rsplit('/').next() == Some(id))
+            })
+        }) {
+            return Err("Die Hue Bridge hat den Schaltbefehl nicht bestätigt.".into());
+        }
         Ok(json!({"ok":true}))
     }
 }
@@ -116,6 +133,9 @@ pub fn handle(
     if saved.is_none() && method == "GET" && parts == ["status"] {
         return Ok(json!({"configured":false,"available":false,"bridgeUrl":null}));
     }
+    if saved.is_none() && parts.first() == Some(&"targets") {
+        return Err("Verbinde zuerst deine Hue Bridge in den Einstellungen.".into());
+    }
     let credential = saved.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let entry = keyring::Entry::new("de.dashbohub.hue", &credential)?;
     if method == "POST" && parts == ["pair"] {
@@ -163,19 +183,56 @@ pub fn handle(
         Err(keyring::Error::NoEntry) if parts == ["status"] => {
             return Ok(json!({"configured":false,"available":false,"bridgeUrl":null}))
         }
+        Err(keyring::Error::NoEntry) if parts.first() == Some(&"targets") => {
+            return Err("Verbinde die Hue Bridge erneut in den Einstellungen.".into())
+        }
         Err(e) => return Err(e.into()),
     };
     let cfg: Value = serde_json::from_str(&raw)?;
+    let ip: Ipv4Addr = cfg["ip"].as_str().ok_or("Bridge fehlt")?.parse()?;
     let bridge = Bridge {
-        ip: cfg["ip"].as_str().ok_or("Bridge fehlt")?.parse()?,
+        origin: format!("https://{ip}"),
         key: cfg["key"].as_str().ok_or("Bridge-Schlüssel fehlt")?.into(),
         client: bridge_client()?,
     };
+    route(&bridge, method, parts, b).map_err(|e| {
+        if parts.first() == Some(&"targets") && e.downcast_ref::<reqwest::Error>().is_some() {
+            "Die Hue Bridge ist nicht erreichbar oder hat den Befehl nicht bestätigt.".into()
+        } else {
+            e
+        }
+    })
+}
+fn route(bridge: &Bridge, method: &str, parts: &[&str], b: &Value) -> Result<Value> {
     match (method, parts) {
+        ("GET", ["targets"]) => Ok(json!({"targets":targets::catalog(&bridge.resource("")?)})),
+        ("POST", ["targets", id, "state"]) => {
+            // Re-read the local bridge before writing: an old spoken choice may have
+            // disappeared or changed room, name or capabilities during the follow-up.
+            let id = uuid::Uuid::parse_str(id)?.to_string();
+            let resources = bridge.resource("")?;
+            let target = targets::catalog(&resources)
+                .into_iter()
+                .find(|t| t["id"] == id)
+                .ok_or("Dieses Hue-Ziel ist nicht mehr verfügbar.")?;
+            if target["name"] != b["name"]
+                || target["kind"] != b["kind"]
+                || target["room"] != b["room"]
+            {
+                return Err("Das Hue-Ziel hat sich geändert. Bitte nenne es erneut.".into());
+            }
+            let data = targets::command(&target, b)?;
+            let kind = if target["kind"] == "light" {
+                "light"
+            } else {
+                "grouped_light"
+            };
+            bridge.update(&format!("{kind}/{id}"), &data)
+        }
         ("GET", ["status"]) => {
             let lights = bridge.resource("light");
             Ok(
-                json!({"configured":true,"available":lights.is_ok(),"bridgeUrl":format!("https://{}",bridge.ip),"lightsCount":lights.as_ref().map(Vec::len).ok(),"error":lights.err().map(|e|e.to_string())}),
+                json!({"configured":true,"available":lights.is_ok(),"bridgeUrl":bridge.origin,"lightsCount":lights.as_ref().map(Vec::len).ok(),"error":lights.err().map(|e|e.to_string())}),
             )
         }
         ("GET", ["lights"]) => Ok(

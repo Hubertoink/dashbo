@@ -10,13 +10,16 @@
   import { tick } from 'svelte';
   import type { MusicSuggestion } from '$lib/stores/muso';
   import type { ToastVariant } from '$lib/stores/toast';
+  import type { VoicePhase } from './MicrophoneButton.svelte';
   export let prompt: VoicePrompt | null = null;
+  export let choiceLabel = 'Auswahl zum Termin';
   export let text: string;
   export let variant: ToastVariant;
   export let audioFailed: boolean;
   export let binary: boolean;
   export let albums: MusicSuggestion[] = [];
-  export let speaking: boolean;
+  export let phase: VoicePhase;
+  export let replyHint: string;
   export let waveLine: string;
   export let chooseAlbum: (album: MusicSuggestion) => void;
   export let chooseCalendar: (id: string) => void;
@@ -41,6 +44,7 @@
   <p bind:this={heading} tabindex="-1" role="status" aria-live="polite" aria-atomic="true" data-voice-toast={variant}>{question}</p>
   {#if text && text !== question && variant === 'error'}<small role="status">{text}</small>{/if}
   {#if audioFailed}<small>Sprachausgabe nicht verfügbar.</small>{/if}
+  {#if replyHint}<small role="status">{replyHint}</small>{/if}
   <div class="actions">
     {#if confirm}
       <div class="decisions" role="group" aria-label="Bestätigung">
@@ -52,7 +56,7 @@
         </button>
       </div>
     {:else if prompt?.kind === 'choose'}
-      <div class="choices" role="group" aria-label="Auswahl zum Termin">
+      <div class="choices" role="group" aria-label={choiceLabel}>
         {#each prompt.choices ?? [] as choice (choice.id)}
           <button type="button" class="choice" on:click={() => chooseCalendar(choice.id)}>{choice.label}
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
@@ -70,19 +74,17 @@
       </div>
     {/if}
     <div class="reply-controls">
-      <button type="button" class="record" data-voice-phase={speaking ? 'speaking' : 'ready'} on:click={record}>
-        {#if speaking}
+      <button type="button" class="record" data-voice-phase={phase} on:click={record}>
+        {#if phase === 'speaking' || phase === 'listening'}
           <svg class="wave" aria-hidden="true" viewBox="0 0 128 32" preserveAspectRatio="none"><path d={waveLine} vector-effect="non-scaling-stroke"/></svg>
         {:else}
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>
         {/if}
-        Antwort sprechen
+        {phase === 'listening' ? 'Antwort senden' : phase === 'starting' ? 'Mikrofonstart abbrechen' : 'Antwort sprechen'}
       </button>
-      {#if !confirm}
-        <button type="button" class="close" on:click={close} aria-label="Schließen" title="Schließen">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
-        </button>
-      {/if}
+      <button type="button" class="close" on:click={close} aria-label="Schließen" title="Schließen">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
     </div>
   </div>
 </div>

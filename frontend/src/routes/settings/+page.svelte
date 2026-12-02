@@ -3,6 +3,7 @@
   import { fieldAppearance } from '$lib/livingField/appearance';
   import DesktopProfiles from '$lib/components/settings/DesktopProfiles.svelte';
   import VoiceSettings from '$lib/components/settings/VoiceSettings.svelte';
+  import DesktopUpdateSettings from '$lib/components/settings/DesktopUpdateSettings.svelte';
   import { onMount } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { provideSettingsDraft } from '$lib/settingsDraft';
@@ -1556,7 +1557,8 @@
 
     {#if isDesktop()}
       <DesktopProfiles {me} />
-      {#if me}<VoiceSettings />{/if}
+      <DesktopUpdateSettings />
+      {#if me}{#key me.id}<VoiceSettings profileId={String(me.id)} />{/key}{/if}
     {:else}
     <AccountSection
       {authed}

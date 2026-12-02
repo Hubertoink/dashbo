@@ -1,21 +1,9 @@
 import type { Model } from '@ricky0123/vad-web/dist/models/common';
 import { SpeechEndpoint } from './speechEndpoint';
+import { installVoiceWorklet } from './voiceWorklet';
+import type { VoicePcmCapture } from './wakeWord';
 
 const assets = '/voice-vad/';
-const workletFile = assets + 'vad.worklet.bundle.min.js';
-const installed = new WeakMap<AudioContext, Promise<void>>();
-
-function installWorklet(context: AudioContext) {
-  let pending = installed.get(context);
-  if (!pending) {
-    pending = context.audioWorklet.addModule(workletFile).catch(error => {
-      installed.delete(context);
-      throw error;
-    });
-    installed.set(context, pending);
-  }
-  return pending;
-}
 
 async function loadModel(signal: AbortSignal) {
   const [ort, { Silero }] = await Promise.all([
@@ -40,7 +28,8 @@ type Callbacks = {
 
 /** The recorder owns the microphone stream. This branch only reads that same input
  * and has zero outputs, so microphone samples never route to the speakers. */
-export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSourceNode, callbacks: Callbacks) {
+export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSourceNode, callbacks: Callbacks,
+  capture?: Pick<VoicePcmCapture, 'pendingSpeech' | 'onFrame'>) {
   const endpoint = new SpeechEndpoint();
   const abort = new AbortController();
   const queue: Float32Array[] = [];
@@ -52,6 +41,7 @@ export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSou
   let lastFrame = performance.now();
   let lastProgress = 0;
   let watchdog: ReturnType<typeof setInterval>;
+  let unsubscribe: (()=>void) | undefined;
 
   function releaseModel() {
     if (model) void model.release().catch(() => {});
@@ -62,6 +52,7 @@ export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSou
     stopped = true;
     clearInterval(watchdog);
     abort.abort();
+    unsubscribe?.();
     queue.length = 0;
     if (node) {
       if (attached) source.disconnect(node);
@@ -96,8 +87,23 @@ export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSou
     } catch { failed(); }
     finally { processing = false; if (stopped) releaseModel(); }
   }
+  function enqueue(frame: Float32Array) {
+    if (stopped) return;
+    // Limit buffering to eight seconds even if the classifier or device fails.
+    if (queue.length >= 250) { failed(); return; }
+    queue.push(frame);
+    void process();
+  }
   async function connect() {
-    await installWorklet(context);
+    if (capture) {
+      // Include command audio that arrived while native recognition was in
+      // flight, then keep reading from that very same resampler without a gap.
+      const receive = (pcm: Int16Array) => enqueue(Float32Array.from(pcm, sample => sample / 32768));
+      capture.pendingSpeech.forEach(receive);
+      unsubscribe = capture.onFrame(receive);
+      return;
+    }
+    await installVoiceWorklet(context);
     if (stopped) return;
     node = new AudioWorkletNode(context, 'vad-helper-worklet', {
       numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode:'explicit',
@@ -106,10 +112,7 @@ export function monitorSpeech(context: AudioContext, source: MediaStreamAudioSou
     node.onprocessorerror = failed;
     node.port.onmessage = event => {
       if (stopped || event.data?.message !== 'AUDIO_FRAME') return;
-      // Limit buffering to eight seconds even if the classifier or device fails.
-      if (queue.length >= 250) { failed(); return; }
-      queue.push(new Float32Array(event.data.data));
-      void process();
+      enqueue(new Float32Array(event.data.data));
     };
     source.connect(node);
     attached = true;

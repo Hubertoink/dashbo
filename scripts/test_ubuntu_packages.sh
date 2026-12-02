@@ -55,6 +55,8 @@ if [[ ${1:-} == --session ]]; then
     test "$dashboard_exe" = /usr/bin/dashbohub
   fi
   xdotool windowfocus --sync "$window"
+  /usr/bin/python3 "$root/scripts/test_muso_linux.py" "$app"
+  xdotool windowfocus --sync "$window"
   /usr/bin/python3 "$root/scripts/test_ubuntu_renderer.py" --open-muso
   /usr/bin/python3 "$root/scripts/test_muso_linux.py" --running "$dashboard_pid"
   kill -0 "$gui_pid"

@@ -9,6 +9,7 @@ mod calendar_change;
 mod calendar_plan;
 mod connection;
 mod dates;
+mod hue_intent;
 mod music_collections;
 mod music_intent;
 mod music_year;
@@ -61,10 +62,11 @@ const CLARIFICATIONS: &[(&str, &str)] = &[
     ("room", "In welchem Raum möchtest du Musik hören?"),
     ("music_year", "Welches Erscheinungsjahr meinst du?"),
     ("music_crate", "Welche Crate meinst du?"),
+    ("light_action", "Wie soll ich das Licht einstellen?"),
     ("multiple", "Welchen Auftrag soll ich zuerst ausführen?"),
     (
         "unsupported",
-        "Soll ich dir beim Kalender oder bei der Musik helfen?",
+        "Möchtest du den Kalender, Musik oder das Licht steuern?",
     ),
     ("unclear", "Was möchtest du tun?"),
 ];
@@ -105,7 +107,13 @@ fn tools(catalog: &Value) -> Value {
         tool("clarify","Wähle den konkreten Grund für eine nötige Rückfrage. Ein eindeutiger Wunsch nach Musik oder Empfehlungen gehört direkt zu play_music. Fehlende optionale Musikfilter oder ein nicht genannter Raum sind kein Rückfragegrund.",json!({"reason":{"type":"string","enum":CLARIFICATIONS.iter().map(|(reason,_)|reason).collect::<Vec<_>>()}})),
         tool("next_calendar_event","Den ersten künftig beginnenden Kalendertermin ab der jetzigen Ortszeit suchen, auch nach Mitternacht. Für Fragen wie „Was ist mein nächster Termin?“ ohne festgelegten Kalendertag.",json!({})),
         tool("list_music_crates","Vorhandene Crate-Namen aus Muso abfragen. Für „Welche Crates habe ich?“ Keine Alben suchen und nichts abspielen.",json!({})),
-        calendar_change::tool()
+        calendar_change::tool(),
+        tool("control_hue","Einen ausdrücklichen Lichtbefehl lokal über Philips Hue ausführen. targetName enthält nur den gesprochenen Namen, keine ID, ohne generisches Wort Lampe/Raum. roomName ist eine zusätzlich genannte Raumzuordnung für eine bestimmte Lampe; für das Licht in der Küche targetKind=room,targetName=Küche. Für einen nicht näher bezeichneten Namen targetKind=null. Bei fehlendem Ziel null; die App fragt nach. all NUR wenn ausdrücklich alle Lichter im ganzen Haus gemeint sind. Fehlende Änderungen null. 'Schalte das Licht im Wohnzimmer an' → on=true. 'Dimme auf 35 Prozent' → brightness=35. '20 Prozent heller' → delta=20, 'etwas dunkler' → delta=-10. Farben als sRGB #RRGGBB plus gesprochener deutscher Farbname; Weißtöne bevorzugt als kelvin (warmweiß 2700, neutralweiß 4000, kaltweiß 6500). Farbtemperatur in Kelvin direkt übernehmen. Ein eingeschaltetes Licht nicht voraussetzen. Keine Musik, Lichtszenen, Zeitpläne oder mehrere verschiedene Ziele/ausgenommene Lampen mit diesem Werkzeug ausführen.",json!({
+            "targetKind":{"type":["string","null"],"enum":["room","zone","light","all",null]},
+            "targetName":optional,"roomName":optional,"on":{"type":["boolean","null"]},
+            "brightness":{"type":["integer","null"]},"delta":{"type":["integer","null"]},
+            "hex":optional,"colorName":optional,"kelvin":{"type":["integer","null"]}
+        }))
     ])
 }
 
@@ -155,6 +163,7 @@ fn action(response: &Value) -> Result<Value> {
                 | "propose_calendar_change"
                 | "play_music"
                 | "list_music_crates"
+                | "control_hue"
                 | "clarify"
         )
     {
@@ -230,6 +239,7 @@ fn transcribe(client: &Client, base: &str, key: &str, body: &Value) -> Result<St
         Some("webm") => ("sprache.webm", "audio/webm"),
         Some("mp4") => ("sprache.mp4", "audio/mp4"),
         Some("ogg") => ("sprache.ogg", "audio/ogg"),
+        Some("wav") => ("sprache.wav", "audio/wav"),
         _ => return Err("Unbekanntes Audioformat.".into()),
     };
     let audio = multipart::Part::bytes(STANDARD.decode(data)?)
@@ -243,7 +253,7 @@ fn transcribe(client: &Client, base: &str, key: &str, body: &Value) -> Result<St
                 multipart::Form::new()
                     .text("model", "gpt-transcribe")
                     .text("language", "de")
-                    .text("prompt", "Deutsche Sprachbefehle für Dashbo und die Musikbibliothek Muso. Begriffe aus Muso sind Crate, Crates und die Kategorie NEU.")
+                    .text("prompt", "Deutsche Sprachbefehle für Dashbo, Philips Hue und die Musikbibliothek Muso. Lichtfarben, Prozent, Kelvin. Begriffe aus Muso sind Crate, Crates und die Kategorie NEU.")
                     .part("file", audio),
             )
             .send()?,
@@ -375,6 +385,16 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
     let now = chrono::Local::now();
     let today = now.date_naive();
     let selected = dates::selected(body);
+    if body["hueReply"] == true {
+        return Ok(
+            json!({"transcript":transcript,"action":{"name":"hue_prompt_reply","args":{"answer":transcript}}}),
+        );
+    }
+    if body["hueContext"] == true {
+        if let Some(action) = hue_intent::relative_followup(transcript) {
+            return Ok(json!({"transcript":transcript,"action":action}));
+        }
+    }
     if matches!(body["calendarReply"].as_str(), Some("confirm" | "choose")) {
         return Ok(
             json!({"transcript":transcript,"action":{"name":"calendar_prompt_reply","args":{"answer":transcript}}}),
@@ -398,6 +418,11 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
     }
     let calendar_context = dates::context(today, selected);
     let instructions = format!("Du steuerst Dashbo auf Deutsch. {calendar_context} Lokale Uhrzeit: {}. Wähle genau ein Werkzeug. Lege Termine auf Auftrag oder bei eindeutiger Termindiktierung an (z. B. „ich habe jeden Dienstag im Dezember einen Termin, Tennis, immer Dienstag 18 Uhr“). Eine Frage wie „habe ich ...?“ ist keine Anlage. Übernimm ausdrücklich genannte Wiederholungen und Zeiträume vollständig. Urlaub vom 14. bis 20. ist ein ganztägiger, zusammenhängender Termin; bei fehlendem Monat frage mit month. Bei Antworten auf Rückfragen den ursprünglichen Auftrag einschließlich Personen/Kategorie vollständig übernehmen. Bei unklarer Serie recurrence, bei nicht darstellbaren Regeln unsupported_recurrence. Bei fehlendem Titel, Tag, Zeit (außer bei Ganztagsterminen wie Urlaub) oder Mehrdeutigkeit frage kurz nach. Fragen nach Vorschlägen für Musik gehören zu play_music mit mode=suggest. Nutze ausschließlich die genannten Filter. Die Bibliothek entscheidet über Treffer. Nenne nie selbst Musikvorschläge oder Erfolge. Bei mehreren Aufträgen nur fragen, welcher zuerst dran ist.",now.format("%H:%M %:z"));
+    let instructions = if body["hueContext"] == true {
+        format!("{instructions} Zuletzt wurde ein Hue-Ziel gesteuert. Für klare Licht-Rückbezüge wie „dort jetzt warmweiß“ nutze control_hue mit targetKind, roomName und targetName null; die App löst den Bezug lokal auf. „Hier“ bezeichnet keinen bekannten Standort.")
+    } else {
+        instructions
+    };
     let mut input = Vec::new();
     if let Some(context) = body["context"].as_array() {
         for item in context.iter().take(6) {
@@ -484,7 +509,7 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.local_addr().unwrap());
         let service = std::thread::spawn(move || {
-            for step in 0..12 {
+            for step in 0..15 {
                 let (mut socket, _) = server.accept().unwrap();
                 let mut reader = BufReader::new(&socket);
                 let mut headers = String::new();
@@ -506,7 +531,18 @@ mod tests {
                     .unwrap();
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let reply = if step>=10 {
+                let reply = if matches!(step,12|14) {
+                    assert!(headers.starts_with("POST /audio/transcriptions "));
+                    json!({"text":if step == 12 {"Mach das Wohnzimmer zwanzig Prozent heller."} else {"die zweite bitte"}})
+                } else if step==13 {
+                    assert!(headers.starts_with("POST /responses "));
+                    let payload:Value=serde_json::from_slice(&body).unwrap();
+                    let hue=payload["tools"].as_array().unwrap().iter().find(|t|t["name"]=="control_hue").unwrap();
+                    assert!(hue["parameters"]["properties"].get("id").is_none());
+                    assert_eq!(hue["strict"],true);
+                    let args=json!({"targetKind":"room","targetName":"Wohnzimmer","roomName":null,"on":null,"brightness":null,"delta":20,"hex":null,"colorName":null,"kelvin":null});
+                    json!({"output":[{"type":"function_call","name":"control_hue","arguments":args.to_string()}]})
+                } else if step>=10 {
                     // A UI answer to a generic question goes straight to the tool selector without audio.
                     assert!(headers.starts_with("POST /responses "));
                     let payload:Value=serde_json::from_slice(&body).unwrap();
@@ -527,6 +563,10 @@ mod tests {
                     }})
                 } else if step == 2 {
                     assert!(headers.starts_with("POST /audio/transcriptions "));
+                    let form = String::from_utf8_lossy(&body);
+                    assert!(form.contains("filename=\"sprache.wav\""));
+                    assert!(form.to_ascii_lowercase().contains("content-type: audio/wav"));
+                    assert!(body.windows(5).any(|bytes| bytes == b"RIFF\xff"));
                     json!({"text":"Kannst du mir meinen Termin für Freitag, ob ich für Freitag Termin habe."})
                 } else if step == 0 {
                     assert!(headers.starts_with("POST /audio/transcriptions "));
@@ -538,7 +578,8 @@ mod tests {
                     let payload: Value = serde_json::from_slice(&body).unwrap();
                     assert_eq!(payload["store"],false);
                     assert_eq!(payload["input"][1]["content"],"Spiele ein anderes Ambient-Album in der Küche");
-                    assert_eq!(payload["tools"].as_array().unwrap().len(),7);
+                    assert_eq!(payload["tools"].as_array().unwrap().len(),8);
+                    assert_eq!(payload["tools"][7]["name"],"control_hue");
                     assert_eq!(payload["tools"][5]["name"],"list_music_crates");
                     assert_eq!(payload["tools"][5]["parameters"]["required"],json!([]));
                     assert_eq!(payload["tools"][6]["name"],"propose_calendar_change");
@@ -576,7 +617,10 @@ mod tests {
         assert_eq!(res["action"]["args"]["mode"], "play");
         assert_eq!(res["action"]["args"]["other"], true);
         assert_eq!(res["action"]["args"]["room"], "Küche");
-        let agenda = recognize(&client, &base, "fixture", &body).unwrap();
+        let mut wav = body.clone();
+        wav["format"] = json!("wav");
+        wav["audio"] = json!(STANDARD.encode(b"RIFF\xff"));
+        let agenda = recognize(&client, &base, "fixture", &wav).unwrap();
         assert_eq!(agenda["action"]["name"], "read_calendar_day");
         use chrono::Datelike;
         let date = chrono::NaiveDate::parse_from_str(
@@ -634,6 +678,16 @@ mod tests {
             &json!({"typedAnswer":"Ja","context":typed["context"],"calendarReply":"confirm"})
         )
         .is_err());
+        let hue = recognize(&client, &base, "fixture", &body).unwrap();
+        assert_eq!(hue["action"]["name"], "control_hue");
+        assert_eq!(hue["action"]["args"]["delta"], 20);
+        let mut reply_body = body.clone();
+        reply_body["hueReply"] = json!(true);
+        let choice = recognize(&client, &base, "fixture", &reply_body).unwrap();
+        assert_eq!(
+            choice["action"],
+            json!({"name":"hue_prompt_reply","args":{"answer":"die zweite bitte"}})
+        );
         service.join().unwrap();
     }
     #[test]

@@ -10,7 +10,9 @@ mod muso;
 mod settings;
 mod store;
 mod tasks;
+mod updates;
 mod voice;
+mod wakeword;
 mod widgets;
 
 use serde_json::{json, Value};
@@ -38,7 +40,11 @@ fn dispatch(
     let parts: Vec<_> = route.split('/').collect();
     match (method, parts.as_slice()) {
         ("GET", ["auth", "me"]) => store::me(&c, p.id),
-        ("POST", ["auth", "logout"]) => store::logout(&c, token),
+        ("POST", ["auth", "logout"]) => {
+            let result = store::logout(&c, token)?;
+            wakeword::signed_out(dir, p.id, token);
+            Ok(result)
+        }
         ("GET", ["users", "roster"]) => store::roster(&c, p),
         ("GET", ["users"]) if p.admin => store::roster(&c, p),
         ("POST", ["users"]) => store::add_user(&c, body, Some(p)),
@@ -73,6 +79,9 @@ fn dispatch(
         (_, ["scribbles", rest @ ..]) => store::scribbles(&c, p, rest, method, body),
         (_, ["hue", rest @ ..]) => hue::handle(&c, p, method, rest, body),
         (_, ["desktop", "voice", action]) => voice::handle(&c, p.id, method, action, body),
+        (_, ["desktop", "wakeword", rest @ ..]) => {
+            wakeword::handle(&c, dir, p.id, token, method, rest, body)
+        }
         ("GET", ["weather" | "news" | "holidays", ..]) => widgets::handle(&c, p, path),
         ("POST", ["desktop", "open-article"]) => {
             let url = reqwest::Url::parse(store::required(body, "url")?)?;
@@ -139,6 +148,7 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = std::env::var_os("DASHBO_DATA_DIR")
                 .map(PathBuf::from)
@@ -160,6 +170,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_request,
+            updates::check_desktop_update,
+            updates::cancel_desktop_update,
+            updates::install_desktop_update,
             muso::muso_command
         ])
         .run(tauri::generate_context!())

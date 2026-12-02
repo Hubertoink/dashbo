@@ -42,6 +42,7 @@ pub fn initialize(dir: &Path) -> Result<()> {
     }
     crate::calendar::initialize(&c)?;
     crate::tasks::initialize(&c)?;
+    crate::wakeword::initialize(&c)?;
     Ok(())
 }
 #[derive(Clone, Copy)]
@@ -51,7 +52,7 @@ pub struct Profile {
     pub admin: bool,
     pub super_admin: bool,
 }
-fn digest(raw: &str) -> String {
+pub(crate) fn digest(raw: &str) -> String {
     format!("{:x}", Sha256::digest(raw.as_bytes()))
 }
 pub fn authorize(c: &Connection, token: &str) -> Result<Profile> {

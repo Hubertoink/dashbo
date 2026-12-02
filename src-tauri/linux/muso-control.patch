@@ -1,28 +1,50 @@
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 38651c25b158c3be35cb03e14e3e7e19330342a4..52b0ffa9fd6a2294682ff63a89d973f1b22cba7d 100644
+index 38651c25b158c3be35cb03e14e3e7e19330342a4..47fdd916d2af3475f825e400231942565f6c0306 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
-@@ -2752,7 +2752,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+@@ -2752,11 +2752,12 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
  
  [[package]]
  name = "muso"
 -version = "0.1.54"
-+version = "0.1.62"
++version = "0.1.63"
  dependencies = [
   "audio2mp3-core",
   "axum",
+  "base64 0.22.1",
++ "dirs",
+  "fastrand",
+  "gtk",
+  "httpdate",
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index 8a68480252060833df47672bf5ddd6b0b6a63845..73c98ddf918d62fe7bed552abb4f3034bcf8d9d5 100644
+index 8a68480252060833df47672bf5ddd6b0b6a63845..7bd8a8d29a352e6b57054bb420c28d0d0b85df11 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
 @@ -1,6 +1,6 @@
  [package]
  name = "muso"
 -version = "0.1.54"
-+version = "0.1.62"
++version = "0.1.63"
  description = "Muso – a minimalist digital record crate"
  edition = "2021"
  license = "MIT"
+@@ -10,6 +10,7 @@ authors = ["Hubertoink"]
+ tauri-build = { version = "2", features = [] }
+
+ [dependencies]
++dirs = "7"
+ tauri = { version = "2", features = [] }
+ tauri-plugin-dialog = "2"
+ serde = { version = "1", features = ["derive"] }
+@@ -50,7 +51,7 @@ strip = true
+
+ [target."cfg(windows)".dependencies]
+ tauri-plugin-opener = "2"
+-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
++windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+ [target.'cfg(target_os = "linux")'.dependencies]
+ gtk = "0.18"
 diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
 index 0d7887580f5e0c42532401ce1dd55a7f2ed16d8d..15f1faf885d3fb71ea13627f92ccf5c3874ce2c0 100644
 --- a/src-tauri/capabilities/default.json
@@ -392,18 +414,19 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
  
  fn membership(groups: &[Group], leader: i64) -> Vec<i64> {
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
-index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..814452a616638b19162876a3bc5d7028c2e0ca39 100644
+index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..99cc53b3c967b84a1b1ceff3f8f9e27aabe597b7 100644
 --- a/src-tauri/src/main.rs
 +++ b/src-tauri/src/main.rs
-@@ -5,6 +5,7 @@ mod archive;
+@@ -5,6 +5,8 @@ mod archive;
  mod shared_atmos;
  mod audio;
  mod covers;
 +mod desktop_control;
++mod single_instance;
  mod mp3_tags;
  mod crates;
  mod db;
-@@ -292,14 +293,28 @@ async fn transfer_library_art(app: AppHandle, importing: bool) -> R<Option<archi
+@@ -292,14 +294,28 @@ async fn transfer_library_art(app: AppHandle, importing: bool) -> R<Option<archi
  }
  
  #[tauri::command]
@@ -440,7 +463,29 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..814452a616638b19162876a3bc5d7028
      app.state::<heos::Heos>().playback(&app, true, true).await;
      Ok(())
  }
-@@ -605,6 +620,7 @@ fn main() {
+@@ -589,6 +605,21 @@ async fn set_presenter(app: AppHandle, display: Option<(i32, i32)>) -> R<()> {
+ }
+
+ fn main() {
++    let mut context = tauri::generate_context!();
++    let background = std::env::var_os("DASHBO_MUSO_BACKGROUND").as_deref() == Some(std::ffi::OsStr::new("1"));
++    let _instance_guard = match single_instance::acquire(&context.config().identifier, background) {
++        Ok(Some(guard)) => guard,
++        Ok(None) => return,
++        Err(error) => { eprintln!("Muso: {error}"); return; }
++    };
++    // Apply this before Tauri creates the native window. Hiding it in setup
++    // would still briefly activate it and interrupt the dashboard's input.
++    if background {
++        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
++            main.visible = false;
++            main.focus = false;
++        }
++    }
+     tauri::Builder::default()
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(tauri_plugin_updater::Builder::new().build())
+@@ -605,6 +636,7 @@ fn main() {
              }
              let data_dir = app.path().app_data_dir()?;
              std::fs::create_dir_all(&data_dir)?;
@@ -448,7 +493,7 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..814452a616638b19162876a3bc5d7028
              let db_path = data_dir.join("muso.db");
              let mut conn = db::open(&db_path)?;
              if let Err(e) = paintings::rename_legacy(&mut conn, &data_dir) {
-@@ -642,6 +658,7 @@ fn main() {
+@@ -642,6 +674,7 @@ fn main() {
              }
          })
          .invoke_handler(tauri::generate_handler![
@@ -456,8 +501,81 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..814452a616638b19162876a3bc5d7028
              heos::heos_rooms,
              heos::heos_output,
              heos::heos_group,
+@@ -697,6 +730,6 @@ fn main() {
+             open_image_folder,
+             generate_atmospheres
+         ])
+-        .run(tauri::generate_context!())
++        .run(context)
+         .expect("error while running Muso");
+ }
+diff --git a/src-tauri/src/single_instance.rs b/src-tauri/src/single_instance.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa7cf01c54972f661fbefc09184e53d1bb9c0b71
+--- /dev/null
++++ b/src-tauri/src/single_instance.rs
+@@ -0,0 +1,59 @@
++//! A second desktop shortcut opens the active library without replacing its queue.
++use std::{fs::{self, File}, io, path::Path, time::Duration};
++use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
++
++pub(crate) fn acquire(identifier: &str, background: bool) -> io::Result<Option<File>> {
++    let dir = dirs::data_dir().ok_or_else(|| io::Error::other("Muso data directory unavailable"))?.join(identifier);
++    fs::create_dir_all(&dir)?;
++    let lock = File::options().create(true).truncate(false).read(true).write(true).open(dir.join("desktop-instance.lock"))?;
++    let deadline = std::time::Instant::now() + Duration::from_secs(65);
++    loop {
++        match lock.try_lock() {
++            Ok(()) => return Ok(Some(lock)),
++            Err(fs::TryLockError::WouldBlock) => {}
++            Err(fs::TryLockError::Error(error)) => return Err(error),
++        }
++        if background { return Ok(None); }
++        // The first window may still be starting, or serving a library request.
++        // Only a deliberate direct launch can ask it to become visible.
++        if tauri::async_runtime::block_on(open_existing(&dir)).is_ok() { return Ok(None); }
++        if std::time::Instant::now() >= deadline {
++            return Err(io::Error::new(io::ErrorKind::TimedOut, "The running Muso library did not respond"));
++        }
++        std::thread::sleep(Duration::from_millis(120));
++    }
++}
++
++async fn open_existing(dir: &Path) -> io::Result<()> {
++    let id = fs::read_to_string(dir.join("desktop-control-v1"))?;
++    if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
++        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid Muso instance ID"));
++    }
++    #[cfg(windows)]
++    let mut stream = {
++        use std::os::windows::io::AsRawHandle;
++        use windows_sys::Win32::{System::Pipes::GetNamedPipeServerProcessId, UI::WindowsAndMessaging::AllowSetForegroundWindow};
++        let client = tokio::net::windows::named_pipe::ClientOptions::new().security_qos_flags(0x0001_0000)
++            .open(format!(r"\\.\pipe\muso-v1-{id}"))?;
++        let mut pid = 0;
++        unsafe {
++            if GetNamedPipeServerProcessId(client.as_raw_handle(), &mut pid) != 0 && pid != 0 {
++                AllowSetForegroundWindow(pid);
++            }
++        }
++        client
++    };
++    #[cfg(unix)]
++    let mut stream = tokio::net::UnixStream::connect(std::env::temp_dir().join(format!("muso-v1-{id}/socket"))).await?;
++    tokio::time::timeout(Duration::from_secs(18), async {
++        stream.write_all(b"{\"version\":1,\"action\":\"open\"}\n").await?;
++        let mut line = Vec::new();
++        BufReader::new(&mut stream).take(64 * 1024).read_until(b'\n', &mut line).await?;
++        stream.write_all(b"1").await?;
++        let result: serde_json::Value = serde_json::from_slice(&line)?;
++        if result.get("data").is_none() {
++            return Err(io::Error::other("Muso could not open the running library"));
++        }
++        Ok(())
++    }).await?
++}
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index 094ec125825212517581935a0e80ff523f25b198..6477e870ebd037fbcd2085de479f9c371b3b1360 100644
+index 094ec125825212517581935a0e80ff523f25b198..7e5dfb2fbdd9d559a459f4bd31fc03053110e15a 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,7 +1,7 @@
@@ -465,7 +583,7 @@ index 094ec125825212517581935a0e80ff523f25b198..6477e870ebd037fbcd2085de479f9c37
    "$schema": "https://schema.tauri.app/config/2",
    "productName": "Muso",
 -  "version": "0.1.54",
-+  "version": "0.1.62",
++  "version": "0.1.63",
    "identifier": "app.muso.player",
    "build": {
      "frontendDist": "../ui"

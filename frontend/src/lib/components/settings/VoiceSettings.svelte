@@ -3,6 +3,9 @@
   import { desktopRequest } from '$lib/desktop';
   import { settingsDraft } from '$lib/settingsDraft';
   import { readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
+  import WakeWordSettings from './WakeWordSettings.svelte';
+
+  export let profileId: string;
 
   type Status = 'verified' | 'invalid' | 'forbidden' | 'unavailable';
   type Verification = { status: Status; message: string; checkedAt: string };
@@ -84,7 +87,7 @@
         {/if}
       </span>
     </div>
-    <p class="text-xs leading-relaxed text-white/65">Tippe auf das Mikrofon, um einen Sprachauftrag aufzunehmen. OpenAI verarbeitet deine Aufnahme, den Sprachauftrag, den Antworttext und zur Zuordnung die Namen der Kalenderpersonen und Kategorien. Die Antwort hörst du mit einer KI-generierten Stimme von OpenAI.</p>
+    <p class="text-xs leading-relaxed text-white/65">Tippe auf das Mikrofon, um einen Sprachauftrag aufzunehmen. Nach einer gesprochenen Rückfrage öffnet sich das Mikrofon für deine Antwort. Mit „Schließen“ beendest du den Dialog. OpenAI verarbeitet deine Aufnahme, den Sprachauftrag, den Antworttext und zur Zuordnung die Namen der Kalenderpersonen und Kategorien. Die Antwort hörst du mit einer KI-generierten Stimme von OpenAI.</p>
     <label class="auto-send">
       <span>
         <span id="voice-auto-send-label" class="block text-sm font-medium">Nach Sprechpause automatisch senden</span>
@@ -112,6 +115,7 @@
         <a class="underline" href="https://platform.openai.com/api-keys" rel="noopener noreferrer" target="_blank">API-Schlüssel verwalten ↗</a></p>
     {:else if error}<p role="status">{error} <button type="button" class="underline" on:click={load}>Erneut laden</button></p>{/if}
   </div>
+  <WakeWordSettings {profileId} needsApiKey={ready && !config.configured} />
 </section>
 <style>
   .auto-send { display:flex; align-items:center; justify-content:space-between; gap:1rem; min-height:44px; cursor:pointer; }

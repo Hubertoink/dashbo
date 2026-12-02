@@ -9,10 +9,11 @@
   import SideSheet from './SideSheet.svelte';
   import TodoModal from './TodoModal.svelte';
   import SheetIcon from './SheetIcon.svelte';
-  import VoiceAssistant from './VoiceAssistant.svelte';
 
   export let selectedDate: Date;
   export let allowVoice = false;
+  export let voiceAnchor: HTMLElement | null = null;
+  export let voiceActive = false;
   export let monthAnchor: Date | null = null;
   export let events: EventDto[];
   export let holidays: HolidayDto[] = [];
@@ -25,7 +26,6 @@
   export let tone: 'light' | 'dark' = 'light';
 
   let panelActivated = false;
-  let voiceActive = false;
   let actionToggle: HTMLButtonElement;
   let actionGroup: HTMLDivElement;
   let actionsFocused = false;
@@ -65,7 +65,7 @@
     onCreate();
   }
 
-  function activatePanel() {
+  export function activatePanel() {
     panelActivated = true;
   }
 
@@ -558,7 +558,7 @@
         >
           +
         </button>
-        {#if allowVoice}<div class="col-start-1 row-start-3"><VoiceAssistant bind:active={voiceActive} selectedDay={yyyymmddLocal(selectedDate)} onActivity={activatePanel} /></div>{/if}
+        {#if allowVoice}<div class="col-start-1 row-start-3" bind:this={voiceAnchor}></div>{/if}
         <a
           href="/settings"
           class="col-start-2 row-start-3 h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"

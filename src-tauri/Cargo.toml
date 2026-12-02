@@ -1,6 +1,6 @@
 [package]
 name = "dashbohub"
-version = "0.2.15"
+version = "0.2.18"
 edition = "2021"
 description = "Lokales Familien-Dashboard"
 authors = ["Dashbohub"]
@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2.14.1"
+semver = "1"
 rusqlite = { version = "0.32", features = ["bundled", "serde_json"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
@@ -24,8 +26,12 @@ open = "5"
 percent-encoding = "2"
 bcrypt = "0.17"
 roxmltree = "0.20"
-tokio = { version = "1", features = ["net", "io-util", "time"] }
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"] }
 keyring = "3"
+rustpotter = { version = "=3.0.2", default-features = false }
+hound = "3.5"
+# Rustpotter 3's Candle backend uses rand 0.8; half 2.5+ implements rand 0.9 traits.
+half = "=2.4.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
@@ -39,3 +45,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_Wi
 
 [profile.dev]
 debug = 0
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

@@ -74,6 +74,7 @@ def verify_ipc(env, process=None, dashboard_pid=None):
     if command(address, "findMusic", {"genre": "Ambient", "year": 2025}) != []:
         raise RuntimeError("Unexpected search result in the fresh library")
     print("Muso Unix socket, playback status, crate listing and genre/year search passed", flush=True)
+    return address
 
 
 def verify(executable):
@@ -86,11 +87,32 @@ def verify(executable):
             folder = profile / key
             folder.mkdir(mode=0o700)
             env[key] = str(folder)
-        env.update({"LIBGL_ALWAYS_SOFTWARE": "1", "WEBKIT_DISABLE_COMPOSITING_MODE": "1"})
+        env.update({"LIBGL_ALWAYS_SOFTWARE": "1", "WEBKIT_DISABLE_COMPOSITING_MODE": "1", "DASHBO_MUSO_BACKGROUND": "1"})
+        focused_window = subprocess.check_output(["xdotool", "getwindowfocus", "-f"]).strip()
         with (profile / "muso.log").open("w+b") as log:
             process = subprocess.Popen([executable, "--open-muso"], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             try:
-                verify_ipc(env, process=process)
+                address = verify_ipc(env, process=process)
+                if subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Muso$"], capture_output=True).returncode == 0:
+                    raise RuntimeError("Cold library commands made the Muso window visible")
+                if subprocess.check_output(["xdotool", "getwindowfocus", "-f"]).strip() != focused_window:
+                    raise RuntimeError("Cold Muso launch moved focus away from the dashboard")
+                owners = []
+                command(address, "status", verify_peer=owners.append)
+                owner = owners[0]
+                # The standalone shortcut must reuse the hidden owner's window
+                # and leave its queue/socket intact. Use its own AppRun environment.
+                direct_env = read_process_env(owner)
+                direct_env.pop("DASHBO_MUSO_BACKGROUND", None)
+                subprocess.run([Path(f"/proc/{owner}/exe").resolve(strict=True)], env=direct_env,
+                               cwd=Path(f"/proc/{owner}/cwd").resolve(strict=True), timeout=30, check=True)
+                subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Muso$"],
+                               timeout=15, check=True, stdout=subprocess.DEVNULL)
+                subprocess.run(["xdotool", "windowfocus", "--sync", focused_window], check=True)
+                command(address, "listCrates")
+                if subprocess.check_output(["xdotool", "getwindowfocus", "-f"]).strip() != focused_window:
+                    raise RuntimeError("Warm library command focused the visible Muso window")
+                print("Background cold start, standalone shortcut and foreground ownership on a warm command passed", flush=True)
             except Exception:
                 log.seek(0)
                 print(log.read()[-6000:].decode(errors="replace"), file=sys.stderr)

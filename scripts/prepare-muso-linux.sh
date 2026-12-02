@@ -14,7 +14,7 @@ mkdir -p "$stage/bin"
 source_dir=$(mktemp -d "$stage/source.XXXXXXXX")
 trap 'rm -rf -- "$source_dir"' EXIT
 
-# Public Muso 0.1.54 is the base of the locally tested desktop-control version 0.1.62.
+# Public Muso 0.1.54 is the base of the locally tested desktop-control version 0.1.63.
 git -C "$source_dir" init --quiet
 git -C "$source_dir" fetch --quiet --depth=1 https://github.com/Hubertoink/Muso.git "$revision"
 git -C "$source_dir" -c advice.detachedHead=false checkout --quiet --detach "$revision"
