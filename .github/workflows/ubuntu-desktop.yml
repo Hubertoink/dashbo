@@ -33,7 +33,8 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev \
             libssl-dev libdbus-1-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
-            gstreamer1.0-pulseaudio dbus-daemon gnome-keyring xauth xvfb xdotool sqlite3
+            gstreamer1.0-pulseaudio dbus-daemon gnome-keyring xauth xvfb xdotool sqlite3 \
+            at-spi2-core libatk-adaptor python3-pyatspi python3-bcrypt
           rustup default stable
           rustc --version
 
@@ -41,6 +42,14 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
+
+      - name: Restore Muso companion build cache
+        id: muso-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/muso-cargo
+          key: ubuntu24-muso-x86_64-v1-${{ hashFiles('scripts/prepare-muso-linux.sh', 'src-tauri/linux/muso-control.patch') }}
+          restore-keys: ubuntu24-muso-x86_64-v1-
 
       - name: Install locked JavaScript dependencies and check the frontend
         run: |
@@ -50,10 +59,19 @@ jobs:
           cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 > /dev/null
 
       - name: Build Debian package and AppImage
+        id: build
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NO_STRIP: '1'
+          MUSO_CARGO_TARGET_DIR: ${{ runner.temp }}/muso-cargo
         run: npm run desktop:build -- --bundles deb,appimage
+
+      - name: Save Muso companion build cache
+        if: steps.muso-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/muso-cargo
+          key: ${{ steps.muso-cache.outputs.cache-primary-key }}
 
       - name: Exercise the Linux credential store
         run: |
@@ -67,6 +85,18 @@ jobs:
 
       - name: Install and exercise both packages
         run: bash scripts/test_ubuntu_packages.sh
+
+      - name: Preserve unverified packages for reproducing smoke failures
+        if: failure() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unverified-ubuntu-smoke-inputs
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Upload packages and checksums
         uses: actions/upload-artifact@v4

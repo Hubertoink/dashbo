@@ -256,15 +256,94 @@ fn registered_player() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_player(dashboard: &Path) -> PathBuf {
-    dashboard
-        .parent()
-        .map(|dir| dir.join("dashbo-muso"))
-        .filter(|player| player.is_file())
-        .unwrap_or_else(|| PathBuf::from("muso"))
+fn app_image_usr(dashboard: &Path) -> Option<PathBuf> {
+    let usr = std::fs::canonicalize(std::env::var_os("APPDIR")?)
+        .ok()?
+        .join("usr");
+    // An inherited APPDIR (for example from a terminal in another AppImage)
+    // must never select that image's binaries.
+    (usr.join("bin/dashbohub") == dashboard).then_some(usr)
 }
 
-fn launch() -> Result<(), String> {
+#[cfg(target_os = "linux")]
+fn linux_player_command(dashboard: &Path) -> Command {
+    if let Some(exe) = std::env::var_os("MUSO_EXECUTABLE") {
+        return Command::new(exe);
+    }
+    let player = dashboard.with_file_name("dashbo-muso");
+    if !player.is_file() {
+        return Command::new("muso");
+    }
+    let mut command = Command::new(player);
+    if let Some(usr) = app_image_usr(dashboard) {
+        // The bundled WebKit resolves its Network and Web processes as ./lib/...
+        // relative to the AppRun working directory. Retain its library environment.
+        command.current_dir(usr);
+    }
+    command
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn exec_linux_player(ipc_tmp: Option<std::ffi::OsString>) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    let dashboard = match std::env::current_exe() {
+        Ok(dashboard) => dashboard,
+        Err(error) => return error,
+    };
+    let mut command = linux_player_command(&dashboard);
+    if let Some(ipc_tmp) = ipc_tmp {
+        command.env("TMPDIR", ipc_tmp);
+    }
+    command.exec()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_launch(app: &tauri::AppHandle) -> Result<Command, String> {
+    use std::os::unix::fs::MetadataExt;
+    let dashboard = std::env::current_exe().map_err(|e| e.to_string())?;
+    let usr = app_image_usr(&dashboard);
+    let is_extracted = usr
+        .as_ref()
+        .and_then(|u| u.parent()?.file_name()?.to_str())
+        .is_some_and(|name| name.starts_with("appimage_extracted_"));
+    if std::env::var_os("MUSO_EXECUTABLE").is_some() || !is_extracted {
+        // On FUSE the child also inherits the runtime's mount keep-alive FD.
+        return Ok(linux_player_command(&dashboard));
+    }
+    // In extract-and-run mode the outer runtime removes the entire extraction
+    // when its direct child exits. Give the player its own extraction, including
+    // when the mode was selected by CLI flag instead of environment variable.
+    let image = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("Dashbos AppImage wurde nicht gefunden.")?;
+    let status = std::fs::read_to_string("/proc/self/status").map_err(|e| e.to_string())?;
+    let parent = status
+        .lines()
+        .find_map(|s| s.strip_prefix("PPid:"))
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .ok_or("AppImage-Prozess nicht gefunden.")?;
+    let wrapper = std::fs::metadata(format!("/proc/{parent}/exe")).map_err(|e| e.to_string())?;
+    let original = std::fs::metadata(&image).map_err(|e| e.to_string())?;
+    if (original.dev(), original.ino()) != (wrapper.dev(), wrapper.ino()) {
+        return Err("Das laufende Dashbo-AppImage konnte nicht zugeordnet werden.".into());
+    }
+    let extraction = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("muso-runtime");
+    std::fs::create_dir_all(&extraction).map_err(|e| e.to_string())?;
+    let mut command = Command::new(image);
+    command
+        .env("TMPDIR", extraction)
+        .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+        .arg("--open-muso")
+        .arg(std::env::temp_dir());
+    Ok(command)
+}
+
+fn launch(_app: &tauri::AppHandle) -> Result<(), String> {
     let mut child = LAUNCHED
         .lock()
         .map_err(|_| "Muso-Startstatus nicht verfügbar")?;
@@ -273,6 +352,7 @@ fn launch() -> Result<(), String> {
             return Ok(());
         }
     }
+    #[cfg(not(target_os = "linux"))]
     let configured = std::env::var_os("MUSO_EXECUTABLE").map(PathBuf::from);
     #[cfg(windows)]
     let installed = registered_player().or_else(|| {
@@ -282,21 +362,16 @@ fn launch() -> Result<(), String> {
             .map(|p| PathBuf::from(p).join("Muso").join("muso.exe"))
             .find(|p| p.is_file())
     });
-    #[cfg(target_os = "linux")]
-    let installed = Some(linux_player(
-        &std::env::current_exe().map_err(|e| e.to_string())?,
-    ));
     #[cfg(all(unix, not(target_os = "linux")))]
     let installed = Some(PathBuf::from("muso"));
+    #[cfg(not(target_os = "linux"))]
     let exe = configured.or(installed).ok_or(
         "Muso wurde nicht gefunden. Bitte die Desktop-Version mit Dashbo-Steuerung installieren.",
     )?;
-    let mut command = Command::new(&exe);
+    #[cfg(not(target_os = "linux"))]
+    let mut command = Command::new(exe);
     #[cfg(target_os = "linux")]
-    if exe.file_name().is_some_and(|name| name == "dashbo-muso") {
-        // The AppImage belongs to Dashbohub. The child must not treat it as Muso's updater target.
-        command.env_remove("APPIMAGE");
-    }
+    let mut command = linux_launch(_app)?;
     *child = Some(
         command
             .spawn()
@@ -335,9 +410,12 @@ pub async fn muso_command(
             if action != "open" && !library_action {
                 return Err("Muso ist nicht verbunden.".into());
             }
-            launch()?;
+            launch(&app)?;
             let mut connection = None;
-            for _ in 0..30 {
+            // A cold Linux AppImage may need to extract its runtime before the
+            // player can create its socket. Connected calls incur no extra delay.
+            let attempts = if cfg!(target_os = "linux") { 120 } else { 30 };
+            for _ in 0..attempts {
                 sleep(Duration::from_millis(250)).await;
                 if let Ok(stream) = connect(&dir).await {
                     connection = Some(stream);

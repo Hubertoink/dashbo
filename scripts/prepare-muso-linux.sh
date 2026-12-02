@@ -21,7 +21,7 @@ git -C "$source_dir" -c advice.detachedHead=false checkout --quiet --detach "$re
 git -C "$source_dir" apply "$root/src-tauri/linux/muso-control.patch"
 
 # Keep cargo artifacts across builds, independently of the disposable checkout.
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$stage/cargo}"
+export CARGO_TARGET_DIR="${MUSO_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-$stage/cargo}}"
 case "$CARGO_TARGET_DIR" in /*) ;; *) CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR" ;; esac
 cargo build --locked --release --target "$host" --features tauri/custom-protocol \
   --manifest-path "$source_dir/src-tauri/Cargo.toml"

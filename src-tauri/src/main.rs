@@ -120,7 +120,14 @@ fn media(dir: &Path, path: &str) -> store::Result<Response<Vec<u8>>> {
 }
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|s| s == "--init-data-dir") {
+    let command = args.next();
+    #[cfg(target_os = "linux")]
+    if command.as_deref() == Some(std::ffi::OsStr::new("--open-muso")) {
+        let error = muso::exec_linux_player(args.next());
+        eprintln!("Muso konnte nicht gestartet werden: {error}");
+        std::process::exit(1);
+    }
+    if command.is_some_and(|s| s == "--init-data-dir") {
         let result = args
             .next()
             .ok_or_else(|| String::from("Zielverzeichnis fehlt"))
@@ -141,7 +148,8 @@ fn main() {
             app.manage(DataDir(dir));
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
-                window.with_webview(|platform| linux_webview::enable_microphone(&platform.inner()))?;
+                window
+                    .with_webview(|platform| linux_webview::enable_microphone(&platform.inner()))?;
             }
             Ok(())
         })
