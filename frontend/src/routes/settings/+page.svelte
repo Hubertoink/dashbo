@@ -181,7 +181,9 @@
   let editingPersonColor = 'cyan';
   let editingPersonError: string | null = null;
 
+  import { getWeatherBannerStyle, WEATHER_BANNER_STYLE_KEY, type WeatherBannerStyle } from '$lib/weatherBanner';
   let weatherLocation = '';
+  let weatherBannerStyle: WeatherBannerStyle = 'landschaft';
   let weatherToast: string | null = null;
   let weatherToastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -523,6 +525,7 @@
     dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
     dashboardTextStyle = getDashboardTextStyleFromStorage();
     dashboardBgDimming = getDashboardBgDimmingFromStorage();
+    weatherBannerStyle = getWeatherBannerStyle();
   }
 
   function isLocalhostUrl(rawUrl: string): boolean {
@@ -661,6 +664,8 @@
   }
 
   $: if (localPreferencesLoaded) {
+    draft.field('weatherBannerStyle', 'Wetterbanner im Standby', weatherBannerStyle,
+      value => localStorage.setItem(WEATHER_BANNER_STYLE_KEY, value));
     draft.field('dashboardBlur', 'Dashboard-Weichzeichnung', dashboardGlassBlurEnabled,
       value => localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, value ? '1' : '0'));
     draft.field('dashboardType', 'Dashboard-Schrift', dashboardTextStyle,
@@ -1713,6 +1718,7 @@
       {settings}
       {outlookConnections}
       bind:weatherLocation
+      bind:weatherBannerStyle
       bind:holidaysEnabled
       bind:todoEnabled
       bind:hueEnabled

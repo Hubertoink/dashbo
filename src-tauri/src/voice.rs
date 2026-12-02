@@ -41,6 +41,8 @@ fn tool(name: &str, description: &str, properties: Value) -> Value {
         "parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}})
 }
 
+const TODO_QUESTION: &str = "Was möchtest du erledigen?";
+const NOTE_QUESTION: &str = "Was soll in der Notiz stehen?";
 const CLARIFICATIONS: &[(&str, &str)] = &[
     ("date", "Welchen Tag meinst du?"),
     ("month", "Welchen Monat meinst du für diesen Zeitraum?"),
@@ -50,6 +52,8 @@ const CLARIFICATIONS: &[(&str, &str)] = &[
     ("time", "Um wie viel Uhr beginnt der Termin?"),
     ("end_time", "Um wie viel Uhr endet der Termin?"),
     ("title", "Wie soll der Termin heißen?"),
+    ("todo_title", TODO_QUESTION),
+    ("note_text", NOTE_QUESTION),
     ("change_title", "Welchen bestehenden Termin meinst du? Wie heißt er?"),
     ("change_source", "An welchem Datum und gegebenenfalls um wie viel Uhr steht der ursprüngliche Termin im Kalender?"),
     ("change_target", "Auf welchen Tag oder welche Uhrzeit möchtest du den Termin verschieben?"),
@@ -66,7 +70,7 @@ const CLARIFICATIONS: &[(&str, &str)] = &[
     ("multiple", "Welchen Auftrag soll ich zuerst ausführen?"),
     (
         "unsupported",
-        "Möchtest du den Kalender, Musik oder das Licht steuern?",
+        "Möchtest du eine Aufgabe oder Notiz anlegen, den Kalender nutzen, Musik abspielen oder das Licht steuern?",
     ),
     ("unclear", "Was möchtest du tun?"),
 ];
@@ -113,7 +117,9 @@ fn tools(catalog: &Value) -> Value {
             "targetName":optional,"roomName":optional,"on":{"type":["boolean","null"]},
             "brightness":{"type":["integer","null"]},"delta":{"type":["integer","null"]},
             "hex":optional,"colorName":optional,"kelvin":{"type":["integer","null"]}
-        }))
+        })),
+        tool("create_todo", "Eine ausdrücklich gewünschte Aufgabe auf der Standard-Aufgabenliste anlegen. „Leg für mich ein To-do an, dass ich den Müll rausbringen muss“ ergibt den Titel „Müll rausbringen“. Genannte Details wie Zeiten im Titel bewahren. Es genügt ein Titel. Fehlt der Inhalt, mit todo_title nachfragen.", json!({"title":string})),
+        tool("create_note", "Eine ausdrücklich gewünschte Textnotiz im Notizen-Widget speichern. Bei „Mach für mich eine Notiz: Müll rausbringen“ ist der Text „Müll rausbringen“. Den diktierten Inhalt ohne die einleitende Bitte vollständig bewahren. Handlungen im Notiztext gehören zum Text. Bei fehlendem Inhalt mit note_text nachfragen.", json!({"text":string}))
     ])
 }
 
@@ -164,6 +170,8 @@ fn action(response: &Value) -> Result<Value> {
                 | "play_music"
                 | "list_music_crates"
                 | "control_hue"
+                | "create_todo"
+                | "create_note"
                 | "clarify"
         )
     {
@@ -173,13 +181,19 @@ fn action(response: &Value) -> Result<Value> {
     if !args.is_object() {
         return Err("Ungültige Werkzeugparameter.".into());
     }
-    if name == "clarify" {
+    let missing_content = match name {
+        "create_todo" if required(&args, "title").is_err() => Some("todo_title"),
+        "create_note" if required(&args, "text").is_err() => Some("note_text"),
+        _ => None,
+    };
+    if name == "clarify" || missing_content.is_some() {
+        let reason = missing_content.or_else(|| args["reason"].as_str());
         let question = CLARIFICATIONS
             .iter()
-            .find(|(reason, _)| args["reason"].as_str() == Some(reason))
+            .find(|(key, _)| reason == Some(key))
             .map(|(_, question)| *question)
             .unwrap_or("Was möchtest du tun?");
-        return Ok(json!({"name":name,"args":{"question":question}}));
+        return Ok(json!({"name":"clarify","args":{"question":question}}));
     }
     Ok(json!({"name":name,"args":args}))
 }
@@ -372,6 +386,33 @@ fn requested_creation(context: &Value) -> bool {
         .unwrap_or(false)
 }
 
+// A reply to a content question is dictation. Even "Schalte das Licht aus"
+// belongs on the note or task list when the assistant has just asked what to write.
+fn dictated_reply(context: &Value, transcript: &str) -> Option<Value> {
+    let [.., user, assistant] = context.as_array()?.as_slice() else {
+        return None;
+    };
+    if user["role"] != "user" || assistant["role"] != "assistant" {
+        return None;
+    }
+    let question = assistant["content"].as_str()?;
+    let (name, field) = match question {
+        TODO_QUESTION => ("create_todo", "title"),
+        NOTE_QUESTION => ("create_note", "text"),
+        _ => return None,
+    };
+    let answer = transcript
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    Some(match answer.as_str() {
+        "abbrechen" | "abbruch" | "stopp" | "vergiss es" | "nein" | "nein danke" => {
+            json!({"name":"cancel_dictation","args":{}})
+        }
+        "" | "ja" | "ja bitte" => json!({"name":"clarify","args":{"question":question}}),
+        _ => json!({"name":name,"args":{(field):transcript.trim()}}),
+    })
+}
+
 fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Value> {
     let transcription;
     let typed = typed_answer(body)?;
@@ -389,6 +430,9 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
         return Ok(
             json!({"transcript":transcript,"action":{"name":"hue_prompt_reply","args":{"answer":transcript}}}),
         );
+    }
+    if let Some(action) = dictated_reply(&body["context"], transcript) {
+        return Ok(json!({"transcript":transcript,"action":action}));
     }
     if body["hueContext"] == true {
         if let Some(action) = hue_intent::relative_followup(transcript) {
@@ -417,7 +461,7 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
         return Ok(json!({"transcript":transcript,"action":action}));
     }
     let calendar_context = dates::context(today, selected);
-    let instructions = format!("Du steuerst Dashbo auf Deutsch. {calendar_context} Lokale Uhrzeit: {}. Wähle genau ein Werkzeug. Lege Termine auf Auftrag oder bei eindeutiger Termindiktierung an (z. B. „ich habe jeden Dienstag im Dezember einen Termin, Tennis, immer Dienstag 18 Uhr“). Eine Frage wie „habe ich ...?“ ist keine Anlage. Übernimm ausdrücklich genannte Wiederholungen und Zeiträume vollständig. Urlaub vom 14. bis 20. ist ein ganztägiger, zusammenhängender Termin; bei fehlendem Monat frage mit month. Bei Antworten auf Rückfragen den ursprünglichen Auftrag einschließlich Personen/Kategorie vollständig übernehmen. Bei unklarer Serie recurrence, bei nicht darstellbaren Regeln unsupported_recurrence. Bei fehlendem Titel, Tag, Zeit (außer bei Ganztagsterminen wie Urlaub) oder Mehrdeutigkeit frage kurz nach. Fragen nach Vorschlägen für Musik gehören zu play_music mit mode=suggest. Nutze ausschließlich die genannten Filter. Die Bibliothek entscheidet über Treffer. Nenne nie selbst Musikvorschläge oder Erfolge. Bei mehreren Aufträgen nur fragen, welcher zuerst dran ist.",now.format("%H:%M %:z"));
+    let instructions = format!("Du steuerst Dashbo auf Deutsch. {calendar_context} Lokale Uhrzeit: {}. Wähle genau ein Werkzeug. Lege Termine auf Auftrag oder bei eindeutiger Termindiktierung an (z. B. „ich habe jeden Dienstag im Dezember einen Termin, Tennis, immer Dienstag 18 Uhr“). Eine Frage wie „habe ich ...?“ ist keine Anlage. Übernimm ausdrücklich genannte Wiederholungen und Zeiträume vollständig. Urlaub vom 14. bis 20. ist ein ganztägiger, zusammenhängender Termin; bei fehlendem Monat frage mit month. Bei Antworten auf Rückfragen den ursprünglichen Auftrag einschließlich Personen/Kategorie vollständig übernehmen. Bei unklarer Serie recurrence, bei nicht darstellbaren Regeln unsupported_recurrence. Bei Terminen mit fehlendem Titel, Tag oder Uhrzeit (außer bei Ganztagsterminen wie Urlaub) frage kurz nach. Ein To-do oder eine Notiz braucht kein Datum. Nutze create_todo für die gewünschte Aufgabe und create_note für die diktierte Notiz. Wenn der Nutzer eine Notiz oder Aufgabe diktiert, gehört auch ein darin erwähnter Befehl zum Inhalt. Fragen nach Vorschlägen für Musik gehören zu play_music mit mode=suggest. Nutze ausschließlich die genannten Filter. Die Bibliothek entscheidet über Treffer. Nenne nie selbst Musikvorschläge oder Erfolge. Bei mehreren Aufträgen nur fragen, welcher zuerst dran ist.",now.format("%H:%M %:z"));
     let instructions = if body["hueContext"] == true {
         format!("{instructions} Zuletzt wurde ein Hue-Ziel gesteuert. Für klare Licht-Rückbezüge wie „dort jetzt warmweiß“ nutze control_hue mit targetKind, roomName und targetName null; die App löst den Bezug lokal auf. „Hier“ bezeichnet keinen bekannten Standort.")
     } else {
@@ -454,6 +498,17 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
     let response_word = transcript
         .trim_matches(|c: char| !c.is_alphabetic())
         .to_lowercase();
+    if matches!(
+        response_word.as_str(),
+        "ja" | "nein" | "ja bitte" | "nein danke"
+    ) && matches!(
+        selected_action["name"].as_str(),
+        Some("create_todo" | "create_note")
+    ) {
+        return Ok(
+            json!({"transcript":transcript,"action":{"name":"clarify","args":{"question":"Was möchtest du tun?"}}}),
+        );
+    }
     if matches!(
         response_word.as_str(),
         "ja" | "nein" | "ja bitte" | "nein danke"
@@ -509,7 +564,7 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.local_addr().unwrap());
         let service = std::thread::spawn(move || {
-            for step in 0..15 {
+            for step in 0..19 {
                 let (mut socket, _) = server.accept().unwrap();
                 let mut reader = BufReader::new(&socket);
                 let mut headers = String::new();
@@ -531,7 +586,26 @@ mod tests {
                     .unwrap();
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let reply = if matches!(step,12|14) {
+                let reply = if step >= 15 {
+                    let (transcript, name, field) = if step <= 16 {
+                        ("Leg für mich ein To-do an, dass ich den Müll rausbringen muss.", "create_todo", "title")
+                    } else {
+                        ("Mach für mich eine Notiz: Müll rausbringen.", "create_note", "text")
+                    };
+                    if step % 2 == 1 {
+                        assert!(headers.starts_with("POST /audio/transcriptions "));
+                        json!({"text":transcript})
+                    } else {
+                        assert!(headers.starts_with("POST /responses "));
+                        let payload:Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(payload["input"].as_array().unwrap().last().unwrap()["content"],transcript);
+                        let schema = payload["tools"].as_array().unwrap().iter().find(|t|t["name"]==name).unwrap();
+                        assert_eq!(schema["strict"],true);
+                        assert_eq!(schema["parameters"]["required"],json!([field]));
+                        assert_eq!(schema["parameters"]["additionalProperties"],false);
+                        json!({"output":[{"type":"function_call","name":name,"arguments":json!({(field):"Müll rausbringen"}).to_string()}]})
+                    }
+                } else if matches!(step,12|14) {
                     assert!(headers.starts_with("POST /audio/transcriptions "));
                     json!({"text":if step == 12 {"Mach das Wohnzimmer zwanzig Prozent heller."} else {"die zweite bitte"}})
                 } else if step==13 {
@@ -578,7 +652,7 @@ mod tests {
                     let payload: Value = serde_json::from_slice(&body).unwrap();
                     assert_eq!(payload["store"],false);
                     assert_eq!(payload["input"][1]["content"],"Spiele ein anderes Ambient-Album in der Küche");
-                    assert_eq!(payload["tools"].as_array().unwrap().len(),8);
+                    assert_eq!(payload["tools"].as_array().unwrap().len(),10);
                     assert_eq!(payload["tools"][7]["name"],"control_hue");
                     assert_eq!(payload["tools"][5]["name"],"list_music_crates");
                     assert_eq!(payload["tools"][5]["parameters"]["required"],json!([]));
@@ -688,6 +762,13 @@ mod tests {
             choice["action"],
             json!({"name":"hue_prompt_reply","args":{"answer":"die zweite bitte"}})
         );
+        for (name, field) in [("create_todo", "title"), ("create_note", "text")] {
+            let result = recognize(&client, &base, "fixture", &body).unwrap();
+            assert_eq!(
+                result["action"],
+                json!({"name":name,"args":{(field):"Müll rausbringen"}})
+            );
+        }
         service.join().unwrap();
     }
     #[test]
@@ -729,5 +810,28 @@ mod tests {
             action(&response).unwrap()["args"]["question"],
             "Was möchtest du tun?"
         );
+    }
+
+    #[test]
+    fn missing_content_is_clarified_and_its_reply_is_dictation() {
+        for (name, field, question) in [
+            ("create_todo", "title", TODO_QUESTION),
+            ("create_note", "text", NOTE_QUESTION),
+        ] {
+            let response = json!({"output":[{"type":"function_call","name":name,"arguments":json!({(field):"  "}).to_string()}]});
+            assert_eq!(
+                action(&response).unwrap(),
+                json!({"name":"clarify","args":{"question":question}})
+            );
+            let context = json!([{"role":"user","content":"Bitte anlegen."},{"role":"assistant","content":question}]);
+            assert_eq!(
+                dictated_reply(&context, "Spiele ein Ambient-Album ab.").unwrap(),
+                json!({"name":name,"args":{(field):"Spiele ein Ambient-Album ab."}})
+            );
+            assert_eq!(
+                dictated_reply(&context, "Abbrechen.").unwrap()["name"],
+                "cancel_dictation"
+            );
+        }
     }
 }

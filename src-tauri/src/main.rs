@@ -14,6 +14,8 @@ mod updates;
 mod voice;
 mod wakeword;
 mod widgets;
+#[cfg(windows)]
+mod windows_caption;
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -170,6 +172,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_request,
+            #[cfg(windows)]
+            windows_caption::set_caption_color,
             updates::check_desktop_update,
             updates::cancel_desktop_update,
             updates::install_desktop_update,

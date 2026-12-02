@@ -1,6 +1,6 @@
 [package]
 name = "dashbohub"
-version = "0.2.18"
+version = "0.2.19"
 edition = "2021"
 description = "Lokales Familien-Dashboard"
 authors = ["Dashbohub"]
@@ -41,7 +41,7 @@ webkit2gtk = { version = "3", features = ["v2_40"] }
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_System_Pipes", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 debug = 0

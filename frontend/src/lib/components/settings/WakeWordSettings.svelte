@@ -153,7 +153,7 @@
   on:cancel={(e) => { if (busy) e.preventDefault(); else capture?.abort(); }} on:close={releaseSamples}>
   <h3 id="wake-dialog-title">{mode === 'delete' ? 'Sprachmuster löschen?' : '„Dashbow“ einlernen'}</h3>
   {#if mode === 'train'}
-    <p id="wake-dialog-help">Nimm „Dashbow“ drei- bis achtmal mit deiner normalen Stimme auf. Starte jede Aufnahme einzeln und sprich das Wort einmal. Dein Sprachmuster bleibt in diesem Profil auf diesem Gerät.</p>
+    <p id="wake-dialog-help">Sprich „Dashbow“ drei- bis achtmal aus deinem üblichen Abstand zum Mikrofon. Starte jede Aufnahme einzeln und sag das Wort einmal. Variiere dein Sprechtempo ein wenig. Dein Sprachmuster bleibt in diesem Profil auf diesem Gerät.</p>
     <div class="samples" aria-hidden="true">{#each Array(8) as _, i}<span class:filled={i < samples.length}></span>{/each}</div>
     <p role="status" aria-live="polite" class="progress-label">
       {#if capture}{recording ? 'Mikrofon nimmt auf. Sprich jetzt „Dashbow“.' : 'Mikrofon wird geöffnet …'}

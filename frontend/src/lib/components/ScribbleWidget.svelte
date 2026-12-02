@@ -9,6 +9,7 @@
   import { fade } from 'svelte/transition';
   import { fetchScribbles, createScribble, deleteScribble, pinScribble, type ScribbleDto } from '$lib/api';
   import ScribbleModal from './ScribbleModal.svelte';
+  import ScribbleContent from './ScribbleContent.svelte';
 
   /** Compact mode reduces height when many widgets are active */
   export let compact = false;
@@ -92,6 +93,9 @@
     loadFromCache();
     authorName = getAuthorFromStorage();
     void load();
+    const refresh = () => { pageIndex = 0; void load(false); };
+    window.addEventListener('scribbles-changed', refresh);
+    return () => window.removeEventListener('scribbles-changed', refresh);
   });
 
   onDestroy(() => {
@@ -111,10 +115,8 @@
     const { imageData, authorName: author } = note;
     try {
       await createScribble({ imageData, authorName: author || undefined });
-      if (author) {
-        authorName = author;
-        setAuthorToStorage(author);
-      }
+      authorName = author;
+      setAuthorToStorage(author);
       closeModal();
       await load(false);
     } catch (err: any) {
@@ -207,11 +209,7 @@
       <div class="grid grid-cols-2 gap-3">
         {#each scribbles.slice(0, 4) as scribble (scribble.id)}
           <div class="bg-white/5 rounded-xl p-2 backdrop-blur-sm inline-flex flex-col items-center">
-            <img
-              src={scribble.imageData}
-              alt="Notiz"
-              class="w-32 aspect-square object-contain rounded-lg"
-            />
+            <ScribbleContent note={scribble} size="w-32 aspect-square rounded-lg" />
             {#if scribble.authorName}
               <div class="text-white/50 text-xs mt-1.5 truncate">
                 {scribble.authorName}
@@ -289,11 +287,7 @@
             on:click={() => openViewer(scribble)}
           >
             <div class="p-2">
-              <img
-                src={scribble.imageData}
-                alt="Notiz"
-                class="w-full aspect-[4/3] object-contain rounded-lg bg-white/5"
-              />
+              <ScribbleContent note={scribble} size="w-full aspect-[4/3] rounded-lg" />
               {#if scribble.authorName}
                 <div class="mt-1 text-xs text-white/55 truncate">{scribble.authorName}</div>
               {/if}
@@ -319,7 +313,7 @@
         <button class="sheet-icon-button" type="button" title="Notiz löschen" aria-label="Notiz löschen" on:click={() => viewerDeleteConfirm = true}><SheetIcon name="trash" size={17} /></button>
       {/if}
     </svelte:fragment>
-    <img src={viewerScribble.imageData} alt="Handschriftliche Notiz" class="w-full rounded-control bg-white"/>
+    <ScribbleContent note={viewerScribble} size="w-full rounded-control bg-white" full />
     <p class="mt-4 text-sm text-white/65">{viewerScribble.authorName ? viewerScribble.authorName + ' · ' : ''}{formatTime(viewerScribble.createdAt)}</p>
     {#if !viewerDeleteConfirm}<button type="button" class="mt-4 rounded-lg border border-white/15 px-3 py-2 text-sm" aria-pressed={viewerScribble.pinned}
       on:click={() => viewerScribble && handlePin(viewerScribble.id,!viewerScribble.pinned)}>{viewerScribble.pinned ? 'Anheftung lösen' : 'Notiz anheften'}</button>{/if}

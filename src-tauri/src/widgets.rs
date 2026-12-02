@@ -140,7 +140,7 @@ fn weather(
                         "daily",
                         "temperature_2m_max,temperature_2m_min,weather_code",
                     ),
-                    ("forecast_days", "5"),
+                    ("forecast_days", "7"),
                 ])
             } else {
                 req.query(&[("current", "temperature_2m,weather_code")])

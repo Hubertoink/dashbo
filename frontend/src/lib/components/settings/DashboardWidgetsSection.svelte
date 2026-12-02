@@ -7,6 +7,7 @@
   $: if (musicReady) draft.field('desktopMusic', 'Muso-Widget', desktopMusic,
     enabled => localStorage.setItem('dashbo_muso_enabled', enabled ? '1' : '0'));
   import { isDesktop } from '$lib/desktop';
+  import type { WeatherBannerStyle } from '$lib/weatherBanner';
   import DesktopTaskSettings from '$lib/components/settings/DesktopTaskSettings.svelte';
   import { onMount, tick } from 'svelte';
   import type { HueStatusDto, NewsFeedId, OutlookConnectionDto, SettingsDto } from '$lib/api';
@@ -30,6 +31,7 @@
   export let settings: SettingsDto | null;
 
   export let weatherLocation: string;
+  export let weatherBannerStyle: WeatherBannerStyle;
 
   export let holidaysEnabled: boolean;
 
@@ -511,6 +513,7 @@
     kicker="weather"
     enabled={true}
     widgetKey="weather"
+    showToggle={false}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
     <div class="space-y-3">
@@ -523,6 +526,22 @@
         />
 
       </div>
+
+      <fieldset>
+        <legend class="mb-2 text-sm text-white/80">Wetterbanner im Standby</legend>
+        <div class="grid max-w-sm grid-cols-2 gap-2">
+          {#each ['landschaft', 'urban'] as style}
+            <label class="cursor-pointer">
+              <input type="radio" name="weather-banner-style" value={style} bind:group={weatherBannerStyle} class="peer sr-only" />
+              <span class="relative flex h-12 items-end overflow-hidden rounded-lg border-2 border-transparent bg-black px-2 py-1 text-sm font-medium text-white peer-checked:border-white peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
+                <img src={`/wetterbanner/${style}/sonne.webp`} alt="" class="absolute inset-0 h-full w-full object-cover" />
+                <span class="absolute inset-0 bg-gradient-to-t from-black/85 to-transparent"></span>
+                <span class="relative">{style === 'urban' ? 'Urban' : 'Landschaft'}</span>
+              </span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
 
       <label class="flex items-center gap-2 text-sm text-white/80">
         <input
@@ -788,7 +807,7 @@
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
             <div class="text-sm text-white/80">Papier-Look</div>
-            <div class="text-xs text-white/50">Zeigt Notizen im Standby mit Papier-Textur. Aus = transparent.</div>
+            <div class="text-xs text-white/50">Zeigt Notizen im Standby als Polaroid. Ausgeschaltet ist der Rahmen transparent.</div>
           </div>
           <button
             type="button"

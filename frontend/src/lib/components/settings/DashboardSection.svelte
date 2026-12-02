@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { HueStatusDto, OutlookConnectionDto, SettingsDto } from '$lib/api';
+  import type { WeatherBannerStyle } from '$lib/weatherBanner';
 
   import DashboardPreview from '$lib/components/DashboardPreview.svelte';
   import type { FieldAppearance } from '$lib/livingField/appearance';
@@ -16,6 +17,7 @@
   export let outlookConnections: OutlookConnectionDto[];
 
   export let weatherLocation: string;
+  export let weatherBannerStyle: WeatherBannerStyle;
 
   export let holidaysEnabled: boolean;
 
@@ -125,6 +127,7 @@
           {settings}
           {outlookConnections}
           bind:weatherLocation
+          bind:weatherBannerStyle
           bind:holidaysEnabled
           bind:todoEnabled
           bind:hueEnabled

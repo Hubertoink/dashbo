@@ -4,7 +4,7 @@
   import { get } from 'svelte/store';
   import { afterNavigate, beforeNavigate } from '$app/navigation';
   import { desktopRequest } from '$lib/desktop';
-  import { getStoredToken } from '$lib/api';
+  import { createDesktopTextNote, createTodo, getStoredToken } from '$lib/api';
   import { createVoiceEvent, readVoiceDay, readNextVoiceEvent, voiceCalendarCatalog } from '$lib/voiceCalendar';
   import { prepareCalendarChange, chooseCalendarChange, applyCalendarChange, type CalendarChangeArgs, type CalendarChangeStep } from '$lib/voiceCalendarChange';
   import { isBinaryClarification, matchSpokenCalendarAnswer } from '$lib/voiceCalendarAnswer';
@@ -22,12 +22,15 @@
     | {name:'read_calendar_day'; args:{date:string}}
     | {name:'next_calendar_event'; args:Record<string, never>}
     | {name:'create_calendar_event'; args:Parameters<typeof createVoiceEvent>[0]}
+    | {name:'create_todo'; args:{title:string}}
+    | {name:'create_note'; args:{text:string}}
     | {name:'propose_calendar_change'; args:CalendarChangeArgs}
     | {name:'calendar_prompt_reply'; args:{answer:string}}
     | {name:'control_hue'; args:HueCommand}
     | {name:'hue_prompt_reply'; args:{answer:string}}
     | {name:'list_music_crates'; args:Record<string,never>}
     | {name:'dismiss_music_offer'; args:Record<string,never>}
+    | {name:'cancel_dictation'; args:Record<string,never>}
     | {name:'play_music'; args:{mode:'play'|'suggest';other:boolean;artist:string|null;genre:string|null;album:string|null;room:string|null;year:number|null;category:'new'|'crates'|null;crateName:string|null}}
     | {name:'clarify'; args:{question:string}};
   type Reply = {transcript:string; action:Action};
@@ -469,7 +472,7 @@
         crateList = null;
         if (action.name !== 'play_music') playedMusic = null;
         let message: string;
-        if (action.name === 'dismiss_music_offer') message = 'In Ordnung.';
+        if (action.name === 'dismiss_music_offer' || action.name === 'cancel_dictation') message = 'In Ordnung.';
         else if (action.name === 'control_hue') {
           const previous=recentHue;
           recentHue=null;
@@ -479,6 +482,24 @@
         else if (action.name === 'read_calendar_day') message = await readVoiceDay(action.args.date);
         else if (action.name === 'next_calendar_event') message = await readNextVoiceEvent();
         else if (action.name === 'create_calendar_event') message = await createVoiceEvent(action.args, catalog?.calendarId);
+        else if (action.name === 'create_todo') {
+          const title = action.args.title.trim();
+          const result = await createTodo({title});
+          if (!result?.ok) throw new Error('Das Speichern der Aufgabe wurde nicht bestätigt.');
+          window.dispatchEvent(new Event('todos-changed'));
+          if (result.notice) {
+            await respond(result.notice, 'info', current);
+            return;
+          }
+          message = 'Aufgabe „' + title + '“ angelegt.';
+        }
+        else if (action.name === 'create_note') {
+          const text = action.args.text.trim();
+          const {scribble} = await createDesktopTextNote(text);
+          if (!scribble?.id || scribble.text !== text) throw new Error('Das Speichern der Notiz wurde nicht bestätigt.');
+          window.dispatchEvent(new Event('scribbles-changed'));
+          message = 'Notiz gespeichert.';
+        }
         else if (action.name === 'propose_calendar_change') {
           await showCalendarStep(await prepareCalendarChange(action.args), current);
           return;

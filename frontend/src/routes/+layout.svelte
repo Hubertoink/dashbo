@@ -7,10 +7,12 @@
   import { initPwaInstallListeners } from '$lib/pwaInstall';
   import { initAccent } from '$lib/accent';
   import { initTouchKeyboard } from '$lib/keyboard/controller';
+  import { initWindowsCaption } from '$lib/windowsCaption';
   import KeyboardMedia from '$lib/components/KeyboardMedia.svelte';
 
   onMount(initAccent);
   onMount(initTouchKeyboard);
+  onMount(initWindowsCaption);
 
   onMount(() => {
     if (!isDesktop()) { initPwaInstallListeners(); return; }

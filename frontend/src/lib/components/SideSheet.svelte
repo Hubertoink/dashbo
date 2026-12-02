@@ -11,6 +11,7 @@
   export let primaryLabel = '';
   export let onPrimary: () => void = () => {};
   export let cancelLabel = 'Abbrechen';
+  export let onSecondary: (() => void) | undefined = undefined;
   export let disabled = false;
   export let busy = false;
   export let danger = false;
@@ -68,7 +69,8 @@
     <header>
       <span class="sheet-symbol"><SheetIcon name={icon} size={30} /></span>
       <div class="sheet-heading">
-        <h2 tabindex="-1" bind:this={heading}>{title}</h2>
+        <h2 tabindex="-1" bind:this={heading} class:sr-only={$$slots.titleField}>{title}</h2>
+        <slot name="titleField" />
         {#if subtitle}<p>{subtitle}</p>{/if}
       </div>
       <div class="sheet-actions">
@@ -80,7 +82,7 @@
     {#if primaryLabel || $$slots.footer}
       <footer>
         <slot name="footer">
-          <button type="button" class="sheet-secondary" on:click={dismiss} disabled={busy}>{cancelLabel}</button>
+          <button type="button" class="sheet-secondary" on:click={() => (onSecondary ?? onClose)()} disabled={busy}>{cancelLabel}</button>
           <button type={formId ? 'submit' : 'button'} form={formId || undefined} class:sheet-danger={danger} class="sheet-primary" on:click={() => { if (!formId) onPrimary(); }} disabled={disabled || busy}><SheetIcon name={danger ? 'trash' : formId.includes('event') ? 'calendar' : 'check'} size={19} />{primaryLabel}</button>
         </slot>
       </footer>
@@ -172,12 +174,12 @@
   .dashbo-sheet :global(.sheet-form) { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 14px; }
   .dashbo-sheet :global(.sheet-form > *) { min-width: 0; grid-column: auto; }
   .dashbo-sheet :global(.sheet-label) { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 560; line-height: 1.2; color: #ededeb; }
-  .dashbo-sheet :global(input:not([type=checkbox]):not([type=radio]):not([type=color])),
+  .dashbo-sheet :global(input:not(.sheet-title-input):not([type=checkbox]):not([type=radio]):not([type=color])),
   .dashbo-sheet :global(textarea),.dashbo-sheet :global(select) {
     min-width: 0; max-width: 100%; border: 1px solid var(--glass-field-edge); border-radius: var(--dialog-control-radius);
     color: #f4f7fb; background: var(--glass-field); font-size: 14px;
   }
-  .dashbo-sheet :global(input:not([type=checkbox]):not([type=radio]):not([type=color])),.dashbo-sheet :global(select) { min-height: 41px; }
+  .dashbo-sheet :global(input:not(.sheet-title-input):not([type=checkbox]):not([type=radio]):not([type=color])),.dashbo-sheet :global(select) { min-height: 41px; }
   .dashbo-sheet :global(input::placeholder),.dashbo-sheet :global(textarea::placeholder) { color: var(--glass-muted); opacity: 1; }
   .dashbo-sheet :global(textarea) { resize: vertical; }
   .dashbo-sheet :global(.sheet-field) { width: 100%; padding: 9px 12px; }

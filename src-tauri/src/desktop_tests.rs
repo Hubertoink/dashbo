@@ -2,6 +2,45 @@ use super::*;
 use std::fs;
 
 #[test]
+fn desktop_notes_keep_drawings_and_dictated_text_in_the_same_collection() {
+    let dir = std::env::temp_dir().join(format!("dashbo-notes-{}", uuid::Uuid::new_v4()));
+    store::initialize(&dir).unwrap();
+    let profile = dispatch(
+        &dir,
+        "POST",
+        "/auth/register",
+        "",
+        &json!({
+            "name":"Test","email":"note@example.invalid","password":"fixture-password"
+        }),
+    )
+    .unwrap();
+    let token = profile["token"].as_str().unwrap();
+    let notes = |method, body| dispatch(&dir, method, "/scribbles", token, &body);
+    let drawing = "data:image/png;base64,iVBORw0KGgo=";
+    notes("POST", json!({"imageData":drawing})).unwrap();
+    // Simulate the schema of a previously installed desktop version with its drawing.
+    store::connect(&dir)
+        .unwrap()
+        .execute_batch("ALTER TABLE scribbles DROP COLUMN note_text")
+        .unwrap();
+    store::initialize(&dir).unwrap();
+    let text = "Müll rausbringen & danach\nPapier wegbringen.";
+    let saved = notes("POST", json!({"text":text})).unwrap()["scribble"].clone();
+    assert_eq!(saved["text"], text);
+    assert!(notes("POST", json!({"text":" "})).is_err());
+    assert!(notes("POST", json!({"text":text,"imageData":drawing})).is_err());
+    let stored = notes("GET", Value::Null).unwrap();
+    let all = stored["scribbles"].as_array().unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&saved));
+    assert!(all
+        .iter()
+        .any(|note| note["imageData"] == drawing && note["text"].is_null()));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn desktop_sessions_media_and_settings_stay_with_their_profiles() {
     let dir = std::env::temp_dir().join(format!("dashbo-test-{}", uuid::Uuid::new_v4()));
     store::initialize(&dir).unwrap();

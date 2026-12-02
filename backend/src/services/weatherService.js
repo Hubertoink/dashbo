@@ -223,7 +223,7 @@ async function getWeather({ userId }) {
 }
 
 // ───────────────────────────────────────────────────────────────
-// 5-day forecast (Open-Meteo daily – no API key required)
+// Weekly forecast (Open-Meteo daily – no API key required)
 // ───────────────────────────────────────────────────────────────
 let forecastCached = null;
 
@@ -264,7 +264,7 @@ async function getForecast({ userId }) {
   url.searchParams.set('longitude', String(lon));
   url.searchParams.set('daily', 'weather_code,temperature_2m_max,temperature_2m_min');
   url.searchParams.set('timezone', 'auto');
-  url.searchParams.set('forecast_days', '5');
+  url.searchParams.set('forecast_days', '7');
 
   const resp = await fetch(url);
   if (!resp.ok) {
@@ -281,7 +281,7 @@ async function getForecast({ userId }) {
   const mins = daily.temperature_2m_min ?? [];
 
   const days = [];
-  for (let i = 0; i < dates.length && i < 5; i++) {
+  for (let i = 0; i < dates.length && i < 7; i++) {
     days.push({
       date: dates[i],
       tempMax: maxs[i] ?? null,

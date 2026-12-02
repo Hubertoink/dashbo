@@ -9,6 +9,7 @@
   import TodoWidget from '$lib/components/TodoWidget.svelte';
   import ZeitNewsWidget from '$lib/components/ZeitNewsWidget.svelte';
   import ForecastWidget from '$lib/components/ForecastWidget.svelte';
+  import { getWeatherBannerStyle, type WeatherBannerStyle } from '$lib/weatherBanner';
   import DesktopMusicWidget from '$lib/components/DesktopMusicWidget.svelte';
   import MusicWidget from '$lib/components/MusicWidget.svelte';
   import LivingFieldProperties from '$lib/components/settings/LivingFieldProperties.svelte';
@@ -18,6 +19,7 @@
   import { toDateInputValue } from '$lib/planner/quickAdd';
   import DashboardBackground from '$lib/components/DashboardBackground.svelte';
   import ScribbleWidget from '$lib/components/ScribbleWidget.svelte';
+  import ScribbleContent from '$lib/components/ScribbleContent.svelte';
   import CalendarMonth, { type DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
   import WeekView from '$lib/components/WeekView.svelte';
   import WeekPlanner from '$lib/components/WeekPlanner.svelte';
@@ -96,6 +98,7 @@
   let dashboardGlassBlurEnabled = false;
   let dashboardTextStyle: ClockStyle = 'modern';
   let dashboardBgDimming = DASHBOARD_BG_DIMMING_DEFAULT;
+  let weatherBannerStyle: WeatherBannerStyle = 'landschaft';
 
   const STANDBY_TRANSITION_MS = 700;
   let standbyTransitioning = false;
@@ -367,6 +370,7 @@
       dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
       dashboardTextStyle = getDashboardTextStyleFromStorage();
       dashboardBgDimming = getDashboardBgDimmingFromStorage();
+      weatherBannerStyle = getWeatherBannerStyle();
     } catch {
       musicWidgetEnabled = false;
       dashboardGlassBlurEnabled = false;
@@ -421,21 +425,12 @@
   } | null = null;
   let addEventPrefillKey: string | null = null;
 
-  $: bgOverlay = (() => {
-    // dimming 0–100 maps to overlay opacity. At 50 (default) use moderate overlay; at 100 fully opaque.
-    const t = dashboardBgDimming / 100;
-    if (tone === 'dark') {
-      // Bright image → lighten overlay (white gradient)
-      const leftA = (0.10 + t * 0.25).toFixed(2);
-      const rightA = (0.15 + t * 0.35).toFixed(2);
-      return `linear-gradient(to right, rgba(255,255,255,${leftA}), rgba(255,255,255,${rightA}))`;
-    } else {
-      // Dark image → darken overlay (black gradient)
-      const leftA = (0.12 + t * 0.28).toFixed(2);
-      const rightA = (0.18 + t * 0.35).toFixed(2);
-      return `linear-gradient(to right, rgba(0,0,0,${leftA}), rgba(0,0,0,${rightA}))`;
-    }
-  })();
+  $: dimming = dashboardBgDimming / 100;
+  $: overlayLeft = tone === 'dark' ? 0.10 + dimming * 0.25 : 0.12 + dimming * 0.28;
+  $: overlayRight = tone === 'dark' ? 0.15 + dimming * 0.35 : 0.18 + dimming * 0.35;
+  $: overlayRgb = tone === 'dark' ? '255,255,255' : '0,0,0';
+  $: bgOverlay = `linear-gradient(to right, rgba(${overlayRgb},${overlayLeft.toFixed(2)}), rgba(${overlayRgb},${overlayRight.toFixed(2)}))`;
+  $: captionTint = (tone === 'dark' ? 1 : -1) * (overlayLeft + overlayRight) / 2;
 
   $: bgFilter = tone === 'dark' ? 'brightness(1.03) contrast(0.96)' : 'brightness(0.97) contrast(1.02)';
 
@@ -808,52 +803,10 @@
     import.meta.glob('/static/**/*.{jpg,jpeg,png,webp}', { eager: true, query: '?url', import: 'default' })
   ) as string[];
 
-  async function computeToneFromImage(url: string): Promise<'light' | 'dark'> {
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
-      img.src = url;
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error('image_load_failed'));
-      });
-
-      const canvas = document.createElement('canvas');
-      const w = 32;
-      const h = 32;
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return 'light';
-
-      ctx.drawImage(img, 0, 0, w, h);
-      const data = ctx.getImageData(0, 0, w, h).data;
-
-      let sum = 0;
-      let n = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i] ?? 0;
-        const g = data[i + 1] ?? 0;
-        const b = data[i + 2] ?? 0;
-        // sRGB luminance approximation
-        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-        sum += lum;
-        n++;
-      }
-
-      const avg = n > 0 ? sum / n : 0.5;
-      return avg >= 0.62 ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  }
-
   $: tone = backgroundLivingFieldEnabled && !appearance.overlay ? fieldTextTone(appearance.base) : photoTone;
-  async function photoChanged(url:string) {
+  function photoChanged(url:string, sampledTone?:'light'|'dark') {
     displayedPhoto = url;
-    const sampledTone = await computeToneFromImage(url);
-    if (displayedPhoto === url) photoTone = sampledTone;
+    if (sampledTone) photoTone = sampledTone;
   }
   async function saveField(value: FieldAppearance) {
     await setLivingFieldAppearance(value);
@@ -1093,7 +1046,10 @@
     window.addEventListener('dashbo:calendar-created', refresh);
     const refreshLights = () => { if (hueEnabled) void loadHueLights(); };
     window.addEventListener('dashbo:hue-changed', refreshLights);
+    const refreshNotes = () => { if (scribbleEnabled) void loadStandbyScribbles(); };
+    window.addEventListener('scribbles-changed', refreshNotes);
     return () => {
+      window.removeEventListener('scribbles-changed', refreshNotes);
       window.removeEventListener('dashbo:calendar-created', refresh);
       window.removeEventListener('dashbo:hue-changed', refreshLights);
     };
@@ -1220,7 +1176,7 @@
 }} />
 
 <div class="h-screen overflow-hidden relative bg-black" class:living-field-active={backgroundLivingFieldEnabled && tone === 'dark'}>
-  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} onPhotoChanged={photoChanged} overlay={bgOverlay} filter={bgFilter} animatePhoto />
+  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} onPhotoChanged={photoChanged} overlay={bgOverlay} {captionTint} filter={bgFilter} animatePhoto />
 
   {#if editField}
     <LivingFieldProperties {appearance} imageUrl={appearance.overlay ? displayedPhoto : (photoRotation[0] ?? backgroundUrl)} onClose={() => editField = false} onSave={saveField} />
@@ -1336,7 +1292,7 @@
           <div class="standby-widgets hover-scroll">
             <div class="standby-weather-tasks">
               <div class="min-w-0 text-white">
-                <ForecastWidget compact standby />
+                <ForecastWidget compact standby bannerStyle={weatherBannerStyle} />
               </div>
               {#if todoEnabled}
                 <div class="flex-1 min-w-0 text-white">
@@ -1345,32 +1301,20 @@
               {/if}
             </div>
 
-            {#if scribbleEnabled}
-              <div class="text-white mt-5 mb-4">
-                {#if standbyScribbles.length > 0}
-                  <!-- Grid container for crossfade without layout jump -->
-                  <div class="grid place-items-start" style="grid-template-areas: 'stack';">
-                    {#key standbyScribbles[standbyScribbleIndex]?.id}
-                      <div
-                        class="{scribblePaperLook ? 'scribble-paper-bg' : 'bg-white/5 backdrop-blur-md'} rounded-2xl p-2 shadow-lg inline-flex flex-col items-center justify-self-start"
-                        style="grid-area: stack;"
-                        in:fade={{ duration: 300 }}
-                        out:fade={{ duration: 300 }}
-                      >
-                        <img
-                          src={standbyScribbles[standbyScribbleIndex]?.imageData}
-                          alt="Notiz"
-                          class="w-64 max-w-[280px] aspect-square object-contain rounded-lg"
-                        />
-                        {#if standbyScribbles[standbyScribbleIndex]?.authorName}
-                          <div class="{scribblePaperLook ? 'text-zinc-500' : 'text-white/50'} text-xs mt-1.5 truncate text-center font-medium">
-                            {standbyScribbles[standbyScribbleIndex].authorName}
-                          </div>
-                        {/if}
-                      </div>
-                    {/key}
-                  </div>
-                {/if}
+            {#if scribbleEnabled && standbyScribbles.length > 0}
+              {@const note = standbyScribbles[standbyScribbleIndex]}
+              <div class="standby-note-stack" class:paper={scribblePaperLook}>
+                {#key note.id}
+                  <figure class={scribblePaperLook ? 'scribble-paper-bg' : 'rounded-2xl bg-white/5 p-2 text-white/60 shadow-lg backdrop-blur-md'}
+                    transition:fade={{ duration: 300 }}>
+                    <div class:print-window={scribblePaperLook}>
+                      <ScribbleContent {note} size={scribblePaperLook ? 'block w-full aspect-[480/345] bg-white text-xl' : 'w-full aspect-square rounded-lg text-xl'} />
+                    </div>
+                    {#if note.authorName}
+                      <figcaption class="truncate text-center" title={note.authorName}>{note.authorName}</figcaption>
+                    {/if}
+                  </figure>
+                {/key}
               </div>
             {/if}
 
@@ -1750,11 +1694,24 @@
     padding: clamp(1rem, 3vw, 2rem);
     padding-bottom: max(clamp(1rem, 3vw, 2rem), env(safe-area-inset-bottom));
   }
-  .standby-widgets { grid-area: widgets; }
+  .standby-widgets { grid-area: widgets; container-type: inline-size; }
+  .standby-note-stack { display: grid; margin: 1.25rem 0 1rem; }
+  .standby-note-stack.paper { padding: .5rem 1rem .75rem .8rem; }
+  .standby-note-stack figure { grid-area: 1 / 1; width: min(17rem, 100%); min-width: 0; align-self: start; }
+  .standby-note-stack figcaption { margin-top: .375rem; font-size: .75rem; }
+  .print-window { box-shadow: 0 0 0 1px rgb(63 53 37 / 13%); }
+  .paper figure { display: grid; grid-template: auto 2.5rem / minmax(0, 1fr); transform: rotate(-2.5deg); padding: 10px 10px 0; }
+  .paper figcaption {
+    margin: 0; padding: 0 .4rem; line-height: 2.5rem;
+    color: #484039; font-family: Georgia, serif; font-size: 1rem; font-style: italic;
+  }
   .standby-agenda { grid-area: agenda; display: flex; flex-direction: column; }
   .standby-widgets, .standby-agenda { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
   .standby-events { flex: 1 0 9rem; overflow: auto; }
-  .standby-weather-tasks { display: grid; grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr); align-items: start; gap: clamp(.9rem, 2vw, 2rem); }
+  .standby-weather-tasks { display: grid; grid-template-columns: minmax(0, 16.5rem) minmax(0, 1fr); align-items: start; gap: clamp(.9rem, 2vw, 2rem); }
+  @container (max-width: 29rem) {
+    .standby-weather-tasks { grid-template-columns: minmax(0, 1fr); }
+  }
   .standby-clock { grid-area: clock; align-self: end; }
   @media (min-width: 1024px) {
     .standby-layout { grid-template-columns: minmax(0, 42%) minmax(0, 44%); justify-content: space-between; }
@@ -1764,7 +1721,7 @@
       grid-template: "widgets" minmax(0, max-content) "agenda" minmax(0, 1fr) "clock" auto / minmax(0, 1fr);
       gap: .75rem;
     }
-    .standby-widgets { max-height: 31dvh; }
+    .standby-widgets { max-height: 50dvh; }
   }
   @media (max-width: 767px) {
     :global(body:has([data-today-actions][data-expanded="true"])) .planner-shortcut { bottom: 13.5rem; }

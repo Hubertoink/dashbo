@@ -2,7 +2,7 @@ use crate::store::{self, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use rustpotter::{
-    Rustpotter, RustpotterConfig, ScoreMode, WakewordLoad, WakewordRef,
+    Rustpotter, RustpotterConfig, ScoreMode, VADMode, WakewordLoad, WakewordRef,
     WakewordRefBuildFromBuffers, WakewordSave,
 };
 use serde_json::{json, Value};
@@ -179,10 +179,15 @@ fn start(db: &Connection, dir: &Path, user: i64, token: &str) -> Result<Value> {
     let reference = WakewordRef::load_from_buffer(&features)?;
     let mut config = RustpotterConfig::default();
     config.detector.eager = true;
-    config.detector.score_mode = ScoreMode::Median;
-    // Rustpotter's generic 0.5 cutoff also accepts parts of phonetically similar
-    // words for short cues. Require agreement across the enrolled pronunciations.
-    config.detector.threshold = 0.58;
+    // Keep the feature window continuous, but skip template comparisons during silence.
+    config.detector.vad_mode = Some(VADMode::Easy);
+    // A fast rendition can match the fast examples and score poorly against
+    // the slow ones. Favor the closest examples, with an averaged-template
+    // prefilter and multiple matching windows to reject short sound-alikes.
+    config.detector.score_mode = ScoreMode::P90;
+    config.detector.threshold = 0.59;
+    config.detector.avg_threshold = 0.25;
+    config.detector.min_scores = 4;
     let mut detector = Rustpotter::new(&config)?;
     detector.add_wakeword_ref("dashbo", reference)?;
     let id = Uuid::new_v4().to_string();
@@ -244,8 +249,13 @@ pub(super) fn handle(
                     "Das Aktivierungswort hat sich geändert. Starte die Erkennung erneut.".into(),
                 );
             }
+            let samples = decode(&body["pcm"], MAX_CHUNK)?;
+            if body["reset"] == true {
+                session.pending.clear();
+                session.detector.reset();
+            }
             let carried = session.pending.len();
-            session.pending.extend(decode(&body["pcm"], MAX_CHUNK)?);
+            session.pending.extend(samples);
             let size = session.detector.get_samples_per_frame();
             let mut frames = session.pending.chunks_exact(size);
             let matched_at = frames

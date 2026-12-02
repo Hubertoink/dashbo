@@ -26,7 +26,7 @@ function fixture(process = () => ({detected:false})) {
     if (path === '/desktop/wakeword/start') return {sessionId:'session'};
     if (path === '/desktop/wakeword/process') {
       assert.equal(body.sessionId, 'session');
-      return process(body.pcm);
+      return process(body.pcm, body.reset);
     }
     assert.equal(path, '/desktop/wakeword/stop');
   });
@@ -94,6 +94,60 @@ test('cancelling while native recognition is in flight releases the microphone a
   assert.equal(f.stopped(), true);
   assert.equal(f.closed(), true);
   assert.equal(f.paths.filter(path => path.endsWith('/stop')).length, 1);
+});
+
+test('quiet input is batched and the first audible frame flushes queued audio in order', async () => {
+  const batches = [];
+  const f = fixture(pcm => {
+    const bytes = Buffer.from(pcm, 'base64');
+    batches.push([bytes.length / 2, bytes.readInt16LE(0), bytes.readInt16LE(bytes.length - 2)]);
+    return {detected:false};
+  });
+  const controller = new AbortController();
+  const listener = listenForWakeWord(controller.signal, assert.fail, assert.fail);
+  await until(f.ready);
+  for (let i = 0; i < 8; i++) f.frame(.001);
+  assert.deepEqual(batches, []);
+  f.frame(.001);
+  await tick();
+  for (let i = 0; i < 4; i++) f.frame(.001);
+  f.frame(.1);
+  await tick();
+  assert.deepEqual(batches, [[9 * 512, 33, 33], [5 * 512, 33, 3277]]);
+  controller.abort();
+  await listener;
+});
+
+test('a late native reply after overflow resumes on recent audio and cannot activate an old command', async () => {
+  for (const staleHit of [false, true]) {
+    let reply, capture;
+    const batches = [];
+    const f = fixture((pcm, reset) => {
+      batches.push({first:Buffer.from(pcm, 'base64').readInt16LE(), reset});
+      if (batches.length === 2) return new Promise(resolve => {reply = resolve;});
+      return {detected:batches.length === 3, matchedAt:512};
+    });
+    const controller = new AbortController();
+    const listener = listenForWakeWord(controller.signal, c => {capture = c;}, assert.fail);
+    await until(f.ready);
+    for (let i = 0; i < 3; i++) f.frame(.9);
+    await tick();
+    for (let i = 0; i < 3; i++) f.frame(.8);
+    await until(() => reply);
+    for (let i = 1; i <= 70; i++) f.frame(i / 128);
+    reply({detected:staleHit, matchedAt:512});
+    await listener;
+    assert.equal(f.paths.filter(path => path.endsWith('/start')).length, staleHit ? 2 : 1);
+    const firstRetained = Math.round(33 / 128 * 32767);
+    assert.deepEqual(batches[2], {first:firstRetained, reset:true});
+    assert.equal(capture.pendingSpeech.length, 37);
+    assert.equal(f.stopped(), false);
+    const wav = new DataView(await capture.finish().arrayBuffer());
+    assert.equal(wav.getInt16(44, true), firstRetained);
+    assert.equal(wav.getUint32(40, true), 38 * 512 * 2);
+    assert.equal(f.stopped(), true);
+    await capture.context.close();
+  }
 });
 
 test('enrollment releases the mic after 2.4 seconds, trims waiting time and rejects silence', async () => {

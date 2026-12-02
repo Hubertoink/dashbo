@@ -451,8 +451,8 @@ export async function createTodo(input: {
   description?: string | null;
   startAt?: string | null;
   dueAt?: string | null;
-}): Promise<{ ok: true }> {
-  return api<{ ok: true }>('/todos/create', { method: 'POST', body: JSON.stringify(input) });
+}): Promise<{ ok: true; notice?: string }> {
+  return api<{ ok: true; notice?: string }>('/todos/create', { method: 'POST', body: JSON.stringify(input) });
 }
 
 // A numeric event ID is only unique within its source calendar.
@@ -906,6 +906,7 @@ export type ScribbleDto = {
   id: number;
   userId: number;
   imageData: string; // Base64 data URL
+  text?: string | null;
   authorName: string | null;
   createdAt: string;
   expiresAt: string | null;
@@ -919,6 +920,12 @@ export type ScribblesResponseDto = {
 
 export async function fetchScribbles(): Promise<ScribblesResponseDto> {
   return api<ScribblesResponseDto>('/scribbles');
+}
+
+export function createDesktopTextNote(text: string) {
+  return desktopRequest<{scribble: ScribbleDto}>('/scribbles', {
+    method:'POST', body:JSON.stringify({text})
+  });
 }
 
 export async function createScribble(input: {

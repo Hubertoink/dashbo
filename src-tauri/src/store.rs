@@ -28,7 +28,7 @@ pub fn initialize(dir: &Path) -> Result<()> {
         directory.mode(0o700);
     }
     directory.recursive(true).create(dir)?;
-    let c = connect(dir)?;
+    let mut c = connect(dir)?;
     c.execute_batch("PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS calendars(id INTEGER PRIMARY KEY,name TEXT);
       CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL COLLATE NOCASE UNIQUE,name TEXT NOT NULL,password_hash TEXT,calendar_id INTEGER NOT NULL REFERENCES calendars(id),role TEXT NOT NULL,is_admin INTEGER NOT NULL,super_admin INTEGER NOT NULL DEFAULT 0);
@@ -37,6 +37,15 @@ pub fn initialize(dir: &Path) -> Result<()> {
       CREATE TABLE IF NOT EXISTS calendar_settings(calendar_id INTEGER NOT NULL REFERENCES calendars(id),key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(calendar_id,key));
       CREATE TABLE IF NOT EXISTS cache(user_id INTEGER NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(user_id,key));
       CREATE TABLE IF NOT EXISTS scribbles(id INTEGER PRIMARY KEY,calendar_id INTEGER NOT NULL REFERENCES calendars(id),user_id INTEGER NOT NULL REFERENCES users(id),image_data TEXT NOT NULL,author_name TEXT,created_at TEXT NOT NULL,expires_at TEXT,pinned INTEGER NOT NULL DEFAULT 0);")?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('scribbles') WHERE name='note_text')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE scribbles ADD COLUMN note_text TEXT")?;
+    }
+    tx.commit()?;
     for table in ["tags", "persons"] {
         c.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {table}(id INTEGER PRIMARY KEY,calendar_id INTEGER NOT NULL REFERENCES calendars(id),name TEXT NOT NULL,color TEXT NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);"))?;
     }
@@ -171,10 +180,10 @@ pub fn scribbles(
     b: &Value,
 ) -> Result<Value> {
     let tx = c.unchecked_transaction()?;
-    let cols = "id,user_id,image_data,author_name,created_at,expires_at,pinned";
+    let cols = "id,user_id,image_data,author_name,created_at,expires_at,pinned,note_text";
     let dto = |r: &Row| -> rusqlite::Result<Value> {
         Ok(
-            json!({"id":r.get::<_,i64>(0)?,"userId":r.get::<_,i64>(1)?,"imageData":r.get::<_,String>(2)?,"authorName":r.get::<_,Option<String>>(3)?,"createdAt":r.get::<_,String>(4)?,"expiresAt":r.get::<_,Option<String>>(5)?,"pinned":r.get::<_,bool>(6)?}),
+            json!({"id":r.get::<_,i64>(0)?,"userId":r.get::<_,i64>(1)?,"imageData":r.get::<_,String>(2)?,"authorName":r.get::<_,Option<String>>(3)?,"createdAt":r.get::<_,String>(4)?,"expiresAt":r.get::<_,Option<String>>(5)?,"pinned":r.get::<_,bool>(6)?,"text":r.get::<_,Option<String>>(7)?}),
         )
     };
     tx.execute(
@@ -190,10 +199,19 @@ pub fn scribbles(
             json!({"scribbles":rows,"maxScribbles":10})
         }
         ("POST", []) => {
-            let img = required(b, "imageData")?;
-            if !img.starts_with("data:image/") || img.len() > 2 * 1024 * 1024 {
-                return Err("Ungültiges Bild".into());
-            }
+            let (img, text) = if b.get("text").is_some() {
+                let text = required(b, "text")?;
+                if b.get("imageData").is_some() || text.len() > 2 * 1024 * 1024 {
+                    return Err("Ungültige Textnotiz.".into());
+                }
+                ("", Some(text))
+            } else {
+                let img = required(b, "imageData")?;
+                if !img.starts_with("data:image/") || img.len() > 2 * 1024 * 1024 {
+                    return Err("Ungültiges Bild".into());
+                }
+                (img, None)
+            };
             let count: i64 = tx.query_row(
                 "SELECT count(*) FROM scribbles WHERE calendar_id=?",
                 [p.calendar],
@@ -203,7 +221,7 @@ pub fn scribbles(
             let expires = b["expiresInDays"].as_i64().map(|n| {
                 (chrono::Utc::now() + chrono::Duration::days(n.clamp(1, 30))).to_rfc3339()
             });
-            let item=tx.query_row(&format!("INSERT INTO scribbles(calendar_id,user_id,image_data,author_name,created_at,expires_at) VALUES(?,?,?,?,?,?) RETURNING {cols}"),params![p.calendar,p.id,img,b["authorName"].as_str(),now(),expires],dto)?;
+            let item=tx.query_row(&format!("INSERT INTO scribbles(calendar_id,user_id,image_data,note_text,author_name,created_at,expires_at) VALUES(?,?,?,?,?,?,?) RETURNING {cols}"),params![p.calendar,p.id,img,text,b["authorName"].as_str(),now(),expires],dto)?;
             json!({"scribble":item})
         }
         ("PATCH", [id, "pin"]) => {

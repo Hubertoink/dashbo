@@ -81,6 +81,9 @@ fn pcm(s: &[i16]) -> String {
     STANDARD.encode(s.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>())
 }
 fn pattern(variation: f32, reverse: bool) -> Vec<i16> {
+    timed_pattern(variation, reverse, 1920)
+}
+fn timed_pattern(variation: f32, reverse: bool, segment_samples: usize) -> Vec<i16> {
     let segments = [
         (250., 1150.),
         (620., 1750.),
@@ -95,10 +98,10 @@ fn pattern(variation: f32, reverse: bool) -> Vec<i16> {
         } else {
             (low, high)
         };
-        for sample in 0..1920 {
+        for sample in 0..segment_samples {
             let t = sample as f32 / RATE as f32;
             let angle = std::f32::consts::TAU * t;
-            let envelope = (std::f32::consts::PI * sample as f32 / 1920.).sin();
+            let envelope = (std::f32::consts::PI * sample as f32 / segment_samples as f32).sin();
             out.push(
                 (((angle * low * variation).sin() * 0.7 + (angle * high * variation).sin() * 0.3)
                     * envelope
@@ -108,6 +111,47 @@ fn pattern(variation: f32, reverse: bool) -> Vec<i16> {
     }
     out.extend(vec![0; RATE / 2]);
     out
+}
+
+#[test]
+fn eight_mixed_tempo_examples_recognize_a_held_out_fast_rendition() {
+    let f = Fixture::new();
+    let words: Vec<_> = [1300, 1400, 1650, 1800, 2000, 2150, 2300, 2500]
+        .into_iter()
+        .map(|length| timed_pattern(1., false, length))
+        .collect();
+    f.train(&words).unwrap();
+    let id = f.start();
+    assert!(!f.feed(&id, &timed_pattern(1.002, true, 1340)));
+    assert!(f.feed(&id, &timed_pattern(1.002, false, 1340)));
+}
+
+#[test]
+fn skipping_backlogged_audio_resets_the_partial_word_and_pcm_remainder() {
+    let f = Fixture::new();
+    let words: Vec<_> = [0.99, 1., 1.01]
+        .into_iter()
+        .map(|v| pattern(v, false))
+        .collect();
+    f.train(&words).unwrap();
+    let id = f.start();
+    let utterance = pattern(1.002, false);
+    let split = RATE / 2 + 17;
+    assert!(!f.feed(&id, &utterance[..split]));
+    let response = f
+        .call(
+            "a",
+            "POST",
+            "/process",
+            json!({
+                "sessionId":id, "reset":true, "pcm":pcm(&utterance[split..split+100])
+            }),
+        )
+        .unwrap();
+    assert_eq!(response["detected"], false);
+    assert_eq!(listeners().unwrap()[&(f.0.clone(), 1)].pending.len(), 100);
+    assert!(!f.feed(&id, &utterance[split + 100..]));
+    assert!(f.feed(&id, &utterance));
 }
 
 #[test]

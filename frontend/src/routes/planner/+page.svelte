@@ -1033,7 +1033,7 @@
 </script>
 
 <div class="h-screen text-white overflow-hidden relative bg-black flex flex-col">
-  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} overlay={bgOverlay} />
+  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} overlay={bgOverlay} captionTint={-0.55} />
 
   <div
     class="relative z-10 flex-1 flex flex-col min-h-0 max-w-xl mx-auto w-full"

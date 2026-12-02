@@ -7,6 +7,10 @@
   const draft = settingsDraft();
   const status = draft.state;
 
+  async function saveAndLeave() {
+    if (await draft.save()) draft.resolveLeave(true);
+  }
+
   async function save() {
     if (await draft.save()) {
       pushToast('Einstellungen gespeichert', 'success');
@@ -30,9 +34,14 @@
   </div>
 {/if}
 {#if $status.confirmLeave}
-  <SideSheet title="Änderungen verwerfen?" icon="note" primaryLabel="Verwerfen und verlassen" cancelLabel="Hier bleiben"
-    onClose={() => draft.resolveLeave(false)} onPrimary={() => draft.resolveLeave(true)} danger>
-    <p>Deine Änderungen an den Einstellungen sind noch nicht gespeichert.</p>
+  <SideSheet title="Ungespeicherte Änderungen" icon="note" primaryLabel="Änderungen speichern" cancelLabel="Verwerfen"
+    busy={$status.saving} onClose={() => draft.resolveLeave(false)} onPrimary={saveAndLeave} onSecondary={() => draft.resolveLeave(true)}>
+    <p>Möchtest du deine Änderungen vor dem Verlassen der Einstellungen speichern?</p>
+    {#if $status.errors.length}
+      <div role="alert" class="save-errors">
+        {#each $status.errors as message}<p>{message}</p>{/each}
+      </div>
+    {/if}
   </SideSheet>
 {/if}
 
