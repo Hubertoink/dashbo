@@ -1,4 +1,11 @@
 <script lang="ts">
+  import SideSheet from "$lib/components/SideSheet.svelte";
+  import { fieldAppearance } from '$lib/livingField/appearance';
+  import { DEFAULT_BACKGROUND } from '$lib/planner/preferences';
+  import DashboardBackground from '$lib/components/DashboardBackground.svelte';
+  import EventTodoToggle from '$lib/components/EventTodoToggle.svelte';
+  import EventCalendarField from '$lib/components/EventCalendarField.svelte';
+  import EventSheetFields from "$lib/components/EventSheetFields.svelte";
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { fly, fade } from 'svelte/transition';
@@ -7,6 +14,8 @@
   import RecurringEditChoiceModal, { type RecurringEditScope } from '$lib/components/RecurringEditChoiceModal.svelte';
   import ScribbleModal from '$lib/components/ScribbleModal.svelte';
   import TodoModal from '$lib/components/TodoModal.svelte';
+  import { draftNotice, SUPER_PRODUCTIVITY_ID } from '$lib/taskSources';
+  import { pushToast } from '$lib/stores/toast';
 
   import {
     createEvent,
@@ -43,7 +52,6 @@
     canSubmitPlannerQuickAdd,
     createPlannerQuickAddDefaults,
     parseDateInputValue,
-    parseQuarterHourTime,
     roundToNextHalfHourTime,
     toDateInputValue,
     type PlannerRecurrence
@@ -92,12 +100,19 @@
   let weekEvents: EventDto[] = [];
 
   // Background (match dashboard setting)
-  let backgroundUrl = '/background.jpg';
+  let backgroundUrl = DEFAULT_BACKGROUND;
+  let appearance = fieldAppearance();
+  let photoRotation: string[] = [];
+  let backgroundLivingFieldEnabled = false;
   const bgOverlay = 'linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.70) 100%)';
 
-  // Tags/persons for quick add
-  let tags: TagDto[] = [];
-  let persons: PersonDto[] = [];
+  let formTags: TagDto[] = [];
+  let formPersons: PersonDto[] = [];
+  let prefillCalendarId: number | null = null;
+  let webCalendarId: number | null = null;
+  let calendarReady = false;
+  $: if (!quickAddOpen) { calendarReady = false; webCalendarId = null; }
+
   let metaLoading = false;
   let metaError: string | null = null;
 
@@ -107,6 +122,7 @@
   let createError: string | null = null;
   let newTitle = '';
   let newLocation = '';
+  let newDescription = '';
   let newDate = toDateInputValue(selectedDate);
   let newEndDate = '';
   let newAllDay = false;
@@ -117,10 +133,6 @@
   let newPersonIds: number[] = [];
 
   // Swipe to submit
-  let swipeStartX = 0;
-  let swipeCurrentX = 0;
-  let swiping = false;
-  const SWIPE_THRESHOLD = 180;
 
   let tagMenuOpen = false;
   let personMenuOpen = false;
@@ -257,9 +269,9 @@
   };
 
   $: newTagId = newTagIdStr ? Number(newTagIdStr) : null;
-  $: selectedTag = newTagId != null ? tags.find((t) => t.id === newTagId) : undefined;
+  $: selectedTag = newTagId != null ? formTags.find((t) => t.id === newTagId) : undefined;
 
-  $: selectedPersons = persons.filter((p) => newPersonIds.includes(p.id));
+  $: selectedPersons = formPersons.filter((p) => newPersonIds.includes(p.id));
   $: selectedPersonLabel =
     selectedPersons.length === 0
       ? 'Keine Person'
@@ -325,6 +337,11 @@
   async function onEventMutated() {
     await Promise.all([refreshAgenda(), refreshWeek(), refreshMonth()]);
   }
+
+  onMount(() => {
+    window.addEventListener('dashbo:calendar-created', onEventMutated);
+    return () => window.removeEventListener('dashbo:calendar-created', onEventMutated);
+  });
 
   const weekdayLabelDays = [
     new Date(2024, 0, 1),
@@ -627,9 +644,11 @@
   }
 
   function resetQuickAddDefaults(targetDate: Date) {
+    prefillCalendarId = null;
     const defaults = createPlannerQuickAddDefaults(targetDate, new Date());
     newTitle = defaults.title;
     newLocation = defaults.location;
+    newDescription = '';
     newEndDate = defaults.endDate;
     newAllDay = defaults.allDay;
     newStartTime = defaults.startTime;
@@ -769,14 +788,16 @@
     // Prefill the quick add form with suggestion data
     newTitle = s.title;
     newLocation = s.location ?? '';
+    newDescription = '';
     newDate = toDateInputValue(s.date);
     newEndDate = '';
     newAllDay = s.allDay;
     newStartTime = s.startTime ?? '';
     newEndTime = s.endTime ?? '';
     newRecurrence = null;
-    newTagIdStr = s.tagId != null ? String(s.tagId) : '';
-    newPersonIds = s.personIds.slice();
+    prefillCalendarId = s.webCalendarId ?? null;
+    newTagIdStr = s.tag ? String(s.tag.id) : '';
+    newPersonIds = s.persons.map(p => p.id);
     todoSectionOpen = false;
     quickAddOpen = true;
     suggestionsAll = removePlannerSuggestion(suggestionsAll, s.signature);
@@ -816,7 +837,6 @@
     newEndDate = '';
   }
 
-  $: quickAddDateLabel = formatQuickAddDateLabel(newDate || toDateInputValue(selectedDate));
 
   // Build a map of suggestions by day key for quick lookup
   let agendaSuggestionsByDay = new Map<string, PlannerSuggestionDto[]>();
@@ -843,6 +863,7 @@
   })();
 
   async function doCreate() {
+    if (!calendarReady || creating) return;
     createError = null;
     const builtEvent = buildPlannerEventCreateInput({
       title: newTitle,
@@ -864,7 +885,7 @@
 
     creating = true;
     try {
-      await createEvent(builtEvent.payload);
+      await createEvent({...builtEvent.payload, description: newDescription.trim() || null}, webCalendarId);
 
       // Create ToDos if enabled (Dashbo-local or Outlook)
       const todoInputs = buildPlannerTodoCreateInputs({
@@ -881,9 +902,12 @@
         todoSaving = true;
         todoError = null;
         try {
-          await Promise.all(todoInputs.map((input) => createTodo(input)));
+          const created = await Promise.all(todoInputs.map((input) => createTodo(input)));
+          const notice = created.map(draftNotice).find(Boolean);
+          if (notice) pushToast(notice, 'info', 7000);
         } catch (e: any) {
           todoError = e?.message || 'Fehler beim Speichern der ToDos';
+          pushToast(todoError || 'Aufgabe konnte nicht angelegt werden.', 'error', 7000);
         } finally {
           todoSaving = false;
         }
@@ -892,6 +916,7 @@
       const defaults = createPlannerQuickAddDefaults(builtEvent.selectedDate, new Date());
       newTitle = defaults.title;
       newLocation = defaults.location;
+      newDescription = '';
       newEndDate = defaults.endDate;
       newAllDay = defaults.allDay;
       newStartTime = defaults.startTime;
@@ -916,30 +941,6 @@
     }
   }
 
-  // Swipe handlers
-  function handleSwipeStart(e: TouchEvent | MouseEvent) {
-    if (creating || !canSubmit) return;
-    swiping = true;
-    swipeStartX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    swipeCurrentX = 0;
-  }
-
-  function handleSwipeMove(e: TouchEvent | MouseEvent) {
-    if (!swiping) return;
-    const currentX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    swipeCurrentX = Math.max(0, currentX - swipeStartX);
-  }
-
-  function handleSwipeEnd() {
-    if (!swiping) return;
-    if (canSubmit && swipeCurrentX >= SWIPE_THRESHOLD) {
-      void doCreate();
-    }
-    swiping = false;
-    swipeCurrentX = 0;
-  }
-
-  $: swipeProgress = Math.min(1, swipeCurrentX / SWIPE_THRESHOLD);
   $: canSubmit = canSubmitPlannerQuickAdd(
     {
       title: newTitle,
@@ -988,11 +989,13 @@
       try {
         const meta = await fetchPlannerMeta();
         backgroundUrl = meta.backgroundUrl;
+        backgroundLivingFieldEnabled = meta.backgroundLivingFieldEnabled;
+        appearance = meta.backgroundAppearance;
+        photoRotation = meta.photoRotation;
         scribbleEnabled = meta.scribbleEnabled;
         todoEnabled = meta.todoEnabled;
         dismissedSuggestions = meta.dismissedSuggestions;
-        tags = meta.tags;
-        persons = meta.persons;
+
         outlookConnected = meta.outlookConnected;
 
         if (todoEnabled) {
@@ -1015,14 +1018,14 @@
   });
 
   // Scribble handlers
-  async function handleScribbleSave(e: CustomEvent<{ imageData: string; authorName: string }>) {
+  async function handleScribbleSave(note: { imageData: string; authorName: string }) {
     if (scribbleSaving) return;
     scribbleSaving = true;
     try {
-      await createScribble({ imageData: e.detail.imageData, authorName: e.detail.authorName });
+      await createScribble(note);
       scribbleModalOpen = false;
     } catch (err) {
-      console.error('Scribble save failed', err);
+      throw err;
     } finally {
       scribbleSaving = false;
     }
@@ -1030,12 +1033,7 @@
 </script>
 
 <div class="h-screen text-white overflow-hidden relative bg-black flex flex-col">
-  <div class="absolute inset-0 overflow-hidden">
-    <div
-      class="absolute inset-0"
-      style={`background-image: ${bgOverlay}, url('${backgroundUrl}'); background-size: cover; background-position: center;`}
-    ></div>
-  </div>
+  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} overlay={bgOverlay} />
 
   <div
     class="relative z-10 flex-1 flex flex-col min-h-0 max-w-xl mx-auto w-full"
@@ -1227,7 +1225,7 @@
                         </div>
                       </div>
                       {#if e.source && e.source !== 'dashbo'}
-                        <div class="text-[10px] text-white/40 mt-0.5">{e.source}</div>
+                        <div class="text-[10px] text-white/40 mt-0.5">{e.source === 'web' ? 'Familien-Webkalender' : 'Outlook'}</div>
                       {/if}
                       </div>
                     </button>
@@ -1235,8 +1233,8 @@
 
                   <!-- Inline suggestions for this day -->
                   {#each g.suggestions as s (s.signature)}
-                    {@const sPersons = persons.filter((p) => s.personIds.includes(p.id))}
-                    {@const sTag = tags.find((t) => t.id === s.tagId)}
+                    {@const sPersons = s.persons}
+                    {@const sTag = s.tag}
                     <div class="bg-gradient-to-r from-indigo-500/15 to-purple-500/15 border border-dashed border-indigo-400/40 rounded-lg px-2 py-2 -mx-2">
                       <div class="flex items-start justify-between gap-2">
                         <div class="min-w-0 flex items-start gap-2 flex-1">
@@ -1672,8 +1670,8 @@
               {/each}
 
               {#each selectedDaySuggestions as s (s.signature)}
-                {@const sTag = s.tagId != null ? tags.find(t => t.id === s.tagId) : undefined}
-                {@const sPersons = s.personIds.map(id => persons.find(p => p.id === id)).filter(Boolean) as PersonDto[]}
+                {@const sTag = s.tag}
+                {@const sPersons = s.persons}
                 <div class="rounded-lg border border-dashed border-violet-400/40 bg-violet-500/10 px-3 py-2">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0 flex-1">
@@ -1843,41 +1841,10 @@
 
 {#if openEvent}
   {@const openEventPersons = openEvent.persons && openEvent.persons.length > 0 ? openEvent.persons : openEvent.person ? [openEvent.person] : []}
-  <div class="fixed inset-0 z-50">
-    <button type="button" class="absolute inset-0 bg-black/70" aria-label="Schließen" on:click={() => (openEvent = null)}></button>
-    <div class="absolute inset-x-0 bottom-0 p-4">
-      <div class="max-w-xl mx-auto glass border border-white/10 rounded-2xl p-4">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="text-lg font-semibold leading-tight truncate">{openEvent.title}</div>
-            <div class="text-sm text-white/70 mt-1">{formatEventDateLine(openEvent)}</div>
-          </div>
-          <div class="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              class="h-9 w-9 rounded-lg bg-transparent hover:bg-white/5 active:bg-white/10 transition grid place-items-center text-white"
-              aria-label="Bearbeiten"
-              title="Bearbeiten"
-              on:click={() => openEditFromEvent(openEvent!)}
-            >
-              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="h-9 w-9 rounded-lg bg-transparent hover:bg-white/5 active:bg-white/10 transition grid place-items-center text-white"
-              aria-label="Schließen"
-              title="Schließen"
-              on:click={() => (openEvent = null)}
-            >
-              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
+  <SideSheet title={openEvent.title} onClose={() => openEvent = null}
+    primaryLabel={openEvent.source === 'outlook' ? '' : 'Bearbeiten'} cancelLabel="Schließen" onPrimary={() => openEditFromEvent(openEvent!)}>
+    <p class="mb-4 text-emerald-200">{formatEventDateLine(openEvent)}</p>
+    {#if openEvent.source === 'web'}<p class="text-sm text-white/65">Familien-Webkalender · dashbohub.de</p>{/if}
         {#if openEvent.location}
           <div class="mt-3 text-sm text-white/80">
             <span class="text-white/50">Ort:</span> {openEvent.location}
@@ -1922,9 +1889,7 @@
         {#if openEvent.description}
           <div class="mt-3 text-sm text-white/80 whitespace-pre-wrap">{openEvent.description}</div>
         {/if}
-      </div>
-    </div>
-  </div>
+  </SideSheet>
 {/if}
 
 <AddEventModal
@@ -1948,166 +1913,95 @@
 
 <!-- Quick Add Event Modal -->
 {#if quickAddOpen}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-  <div
-    class="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm"
-    transition:fade={{ duration: 200 }}
-  >
-    <div
-      class="w-full max-w-lg mx-4 mb-4 bg-black/90 border border-white/10 rounded-2xl shadow-2xl overflow-hidden"
-      transition:fly={{ y: 100, duration: 300 }}
-      on:click|stopPropagation
-    >
-      <!-- Header -->
-      <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
-        <button
-          type="button"
-          class="p-2 -m-2 text-white/60 hover:text-white transition"
-          on:click={() => (quickAddOpen = false)}
-          aria-label="Schließen"
-        >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+  <SideSheet title="Neuen Termin erstellen" subtitle="Plane deine Zeit. Ganz einfach." onClose={() => quickAddOpen = false} formId="dashbo-planner-event"
+    primaryLabel={creating ? 'Speichern…' : 'Termin erstellen'} disabled={!canSubmit || !calendarReady} busy={creating || todoSaving}>
+    <form class="sheet-form" id="dashbo-planner-event" on:submit|preventDefault={doCreate}>
+      <EventSheetFields bind:title={newTitle} bind:startDate={newDate} bind:endDate={newEndDate} bind:startTime={newStartTime}
+        bind:endTime={newEndTime} bind:allDay={newAllDay} bind:location={newLocation} bind:recurrence={newRecurrence} bind:description={newDescription} />
+        <!-- ToDos (optional) -->
+        {#if todoEnabled}
+          <div>
+            <EventTodoToggle bind:open={todoSectionOpen} />
+            {#if todoSectionOpen}
+              <div class="mt-3">
+                <div class="space-y-2">
+                  {#if todoAccounts.length > 1}
+                    <div class="relative">
+                      <button
+                        type="button"
+                        class="w-full h-10 px-3 rounded-lg bg-white/10 border border-white/10 text-sm text-white/90 flex items-center gap-2"
+                        on:click={() => (todoAccountMenuOpen = !todoAccountMenuOpen)}
+                      >
+                        <span class="flex-1 text-left min-w-0">
+                          <span class="block truncate">{selectedTodoAccount ? selectedTodoAccount.label : 'Konto wählen'}</span>
+                          {#if selectedTodoAccount?.email}
+                            <span class="block truncate text-xs text-white/50">{selectedTodoAccount.email}</span>
+                          {/if}
+                        </span>
+                        <span class="text-white/50">▾</span>
+                      </button>
+                      {#if todoAccountMenuOpen}
+                        <div class="absolute z-50 bottom-full mb-1 w-full rounded-lg bg-black/90 border border-white/10 max-h-40 overflow-auto">
+                          {#each todoAccounts as c (c.id)}
+                            <button
+                              type="button"
+                              class={`w-full px-3 py-2 text-left text-sm hover:bg-white/10 ${c.id === todoSelectedConnectionId ? 'bg-white/10' : ''}`}
+                              on:click={() => {
+                                todoSelectedConnectionId = c.id;
+                                todoAccountMenuOpen = false;
+                              }}
+                            >
+                              <div class="min-w-0">
+                                <div class="truncate text-white/90">{c.label}</div>
+                                {#if c.email}
+                                  <div class="truncate text-xs text-white/50">{c.email}</div>
+                                {/if}
+                              </div>
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
 
-        <div class="text-center">
-          <h2 class="text-lg font-semibold text-white">Neuer Termin</h2>
-          <label class="relative inline-flex cursor-pointer items-center gap-2 text-sm text-white/60 transition hover:text-white/85">
-            <input
-              type="date"
-              bind:value={newDate}
-              class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              aria-label="Datum"
-            />
-            <span>{quickAddDateLabel}</span>
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
-          </label>
-        </div>
+                    {#if todoSelectedConnectionId !== SUPER_PRODUCTIVITY_ID && todoListNames.length > 1}
+                      <select
+                        class="w-full h-10 px-3 rounded-lg bg-white/10 border border-white/10 text-sm text-white/90 appearance-none"
+                        bind:value={todoSelectedListName}
+                      >
+                        {#each todoListNames as ln}
+                          <option class="bg-neutral-900" value={ln}>{ln}</option>
+                        {/each}
+                      </select>
+                    {/if}
 
-        <div class="w-10"></div>
-      </div>
-
-      <!-- Form Content -->
-      <div class="p-5 space-y-3">
-        <input
-          class="h-12 w-full px-4 rounded-xl bg-white/10 border-0 text-base placeholder:text-white/40"
-          placeholder="Titel"
-          aria-label="Titel"
-          bind:value={newTitle}
-        />
-
-        <div class="relative">
-          <input
-            class="h-12 w-full px-4 pl-10 rounded-xl bg-white/10 border-0 text-sm placeholder:text-white/40"
-            placeholder="Ort (optional)"
-            aria-label="Ort"
-            bind:value={newLocation}
-          />
-          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-white/40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div class="h-12 px-4 rounded-xl bg-white/10 border-0 text-sm flex items-center text-white/70">
-            {quickAddDateLabel}
-          </div>
-          <label class="h-12 px-4 rounded-xl bg-white/10 border-0 text-sm flex items-center gap-2 text-white/80">
-            <input type="checkbox" class="rounded bg-white/10 border-0" bind:checked={newAllDay} />
-            Ganztägig
-          </label>
-        </div>
-
-        {#if newAllDay}
-          <div class="grid grid-cols-2 gap-3">
-            <div class="relative">
-              <span class="absolute left-4 top-1 text-[10px] text-white/50 uppercase tracking-wide">Von</span>
-              <input
-                class="h-12 w-full px-4 pt-4 rounded-xl bg-white/10 border-0 text-sm"
-                type="date"
-                bind:value={newDate}
-              />
-            </div>
-            <div class="relative">
-              <span class="absolute left-4 top-1 text-[10px] text-white/50 uppercase tracking-wide">Bis</span>
-              <input
-                class="h-12 w-full px-4 pt-4 rounded-xl bg-white/10 border-0 text-sm"
-                type="date"
-                bind:value={newEndDate}
-                min={newDate}
-              />
-            </div>
+                    <textarea
+                      class="w-full min-h-[60px] px-3 py-2 rounded-lg bg-white/10 border border-white/10 text-sm placeholder:text-white/40 resize-none"
+                      placeholder="Eine Zeile = ein ToDo"
+                      bind:value={todoText}
+                    ></textarea>
+                    <div class="text-xs text-white/40 flex justify-between">
+                      <span>Fällig am Termin-Tag</span>
+                      <span>{parseTodoLines(todoText).length} ToDo(s)</span>
+                    </div>
+                    {#if todoError}
+                      <div class="text-xs text-rose-400">{todoError}</div>
+                    {/if}
+                </div>
+              </div>
+            {/if}
           </div>
         {/if}
 
-        {#if !newAllDay}
-          <div class="grid grid-cols-2 gap-3">
-            <div class="relative">
-              <span class="absolute left-4 top-1 text-[10px] text-white/50 uppercase tracking-wide">Von</span>
-              <input
-                class="h-12 w-full px-4 pt-4 rounded-xl bg-white/10 border-0 text-sm"
-                type="time"
-                step="900"
-                bind:value={newStartTime}
-              />
-            </div>
-            <div class="relative">
-              <span class="absolute left-4 top-1 text-[10px] text-white/50 uppercase tracking-wide">Bis</span>
-              <input
-                class="h-12 w-full px-4 pt-4 rounded-xl bg-white/10 border-0 text-sm"
-                type="time"
-                step="900"
-                bind:value={newEndTime}
-              />
-            </div>
-          </div>
+        {#if createError}
+          <div class="text-red-400 text-sm">{createError}</div>
         {/if}
 
-        <div>
-          <div class="text-xs text-white/50 mb-2">Wiederholung</div>
-          <div class="flex flex-wrap gap-2">
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                newRecurrence === null
-                  ? 'bg-white/20 border-white/40 text-white'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
-              }`}
-              on:click={() => (newRecurrence = null)}
-            >
-              Keine
-            </button>
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                newRecurrence === 'weekly'
-                  ? 'bg-emerald-500/35 border-emerald-300/70 text-emerald-100'
-                  : 'bg-emerald-500/10 border-emerald-300/25 text-emerald-200/80 hover:bg-emerald-500/20'
-              }`}
-              on:click={() => (newRecurrence = 'weekly')}
-            >
-              Wöchentlich
-            </button>
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                newRecurrence === 'monthly'
-                  ? 'bg-violet-500/35 border-violet-300/70 text-violet-100'
-                  : 'bg-violet-500/10 border-violet-300/25 text-violet-200/80 hover:bg-violet-500/20'
-              }`}
-              on:click={() => (newRecurrence = 'monthly')}
-            >
-              Monatlich
-            </button>
-          </div>
-        </div>
-
+      <EventCalendarField {prefillCalendarId} bind:webCalendarId bind:ready={calendarReady} bind:tags={formTags} bind:persons={formPersons} disabled={creating}
+        onTargetChange={() => { newTagIdStr = ''; newPersonIds = []; }} />
+        {#if formTags.length || formPersons.length}
         <div class="grid grid-cols-2 gap-3">
-          {#if tags.length > 0}
+          {#if formTags.length > 0}
             <div class="relative">
               <button
                 type="button"
@@ -2149,7 +2043,7 @@
                     <div>Kein Tag</div>
                   </button>
 
-                  {#each tags as t (t.id)}
+                  {#each formTags as t (t.id)}
                     <button
                       type="button"
                       class={`w-full px-4 py-3 flex items-center gap-2 text-left hover:bg-white/10 active:bg-white/15 transition ${newTagId === t.id ? 'bg-white/10' : ''}`}
@@ -2167,13 +2061,9 @@
                 </div>
               {/if}
             </div>
-          {:else}
-            <div class="h-12 rounded-xl bg-white/5 border border-white/10 grid place-items-center text-sm text-white/50">
-              Kein Tag
-            </div>
           {/if}
 
-          {#if persons.length > 0}
+          {#if formPersons.length > 0}
             <div class="relative">
               <button
                 type="button"
@@ -2222,7 +2112,7 @@
                     <div>Keine Person</div>
                   </button>
 
-                  {#each persons as p (p.id)}
+                  {#each formPersons as p (p.id)}
                     {@const selected = newPersonIds.includes(p.id)}
                     <button
                       type="button"
@@ -2244,175 +2134,16 @@
                 </div>
               {/if}
             </div>
-          {:else}
-            <div class="h-12 rounded-xl bg-white/5 border border-white/10 grid place-items-center text-sm text-white/50">
-              Keine Person
-            </div>
           {/if}
         </div>
 
-        <!-- ToDos (optional) -->
-        {#if todoEnabled}
-          <div class="border-t border-white/10 pt-3 mt-1 rounded-xl bg-white/[0.03] px-3 pb-3">
-            <div class="flex items-center justify-between">
-              <div class="text-xs text-white/50">ToDos (optional)</div>
-              <button
-                type="button"
-                class="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 active:scale-[0.98] transition text-xs font-medium"
-                on:click={() => (todoSectionOpen = !todoSectionOpen)}
-              >
-                {todoSectionOpen ? 'ToDos ausblenden' : 'ToDo(s) hinzufügen'}
-              </button>
-            </div>
-
-            {#if todoSectionOpen}
-              <div class="mt-3">
-                <div class="space-y-2">
-                  {#if todoAccounts.length > 1}
-                    <div class="relative">
-                      <button
-                        type="button"
-                        class="w-full h-10 px-3 rounded-lg bg-white/10 border border-white/10 text-sm text-white/90 flex items-center gap-2"
-                        on:click={() => (todoAccountMenuOpen = !todoAccountMenuOpen)}
-                      >
-                        <span class="flex-1 text-left min-w-0">
-                          <span class="block truncate">{selectedTodoAccount ? selectedTodoAccount.label : 'Konto wählen'}</span>
-                          {#if selectedTodoAccount?.email}
-                            <span class="block truncate text-xs text-white/50">{selectedTodoAccount.email}</span>
-                          {/if}
-                        </span>
-                        <span class="text-white/50">▾</span>
-                      </button>
-                      {#if todoAccountMenuOpen}
-                        <div class="absolute z-50 bottom-full mb-1 w-full rounded-lg bg-black/90 border border-white/10 max-h-40 overflow-auto">
-                          {#each todoAccounts as c (c.id)}
-                            <button
-                              type="button"
-                              class={`w-full px-3 py-2 text-left text-sm hover:bg-white/10 ${c.id === todoSelectedConnectionId ? 'bg-white/10' : ''}`}
-                              on:click={() => {
-                                todoSelectedConnectionId = c.id;
-                                todoAccountMenuOpen = false;
-                              }}
-                            >
-                              <div class="min-w-0">
-                                <div class="truncate text-white/90">{c.label}</div>
-                                {#if c.email}
-                                  <div class="truncate text-xs text-white/50">{c.email}</div>
-                                {/if}
-                              </div>
-                            </button>
-                          {/each}
-                        </div>
-                      {/if}
-                    </div>
-                  {/if}
-
-                    {#if todoListNames.length > 1}
-                      <select
-                        class="w-full h-10 px-3 rounded-lg bg-white/10 border border-white/10 text-sm text-white/90 appearance-none"
-                        bind:value={todoSelectedListName}
-                      >
-                        {#each todoListNames as ln}
-                          <option class="bg-neutral-900" value={ln}>{ln}</option>
-                        {/each}
-                      </select>
-                    {/if}
-
-                    <textarea
-                      class="w-full min-h-[60px] px-3 py-2 rounded-lg bg-white/10 border border-white/10 text-sm placeholder:text-white/40 resize-none"
-                      placeholder="Eine Zeile = ein ToDo"
-                      bind:value={todoText}
-                    ></textarea>
-                    <div class="text-xs text-white/40 flex justify-between">
-                      <span>Fällig am Termin-Tag</span>
-                      <span>{parseTodoLines(todoText).length} ToDo(s)</span>
-                    </div>
-                    {#if todoError}
-                      <div class="text-xs text-rose-400">{todoError}</div>
-                    {/if}
-                </div>
-              </div>
-            {/if}
-          </div>
         {/if}
-
-        {#if createError}
-          <div class="text-red-400 text-sm">{createError}</div>
-        {/if}
-
-        <!-- Swipe to Submit -->
-        <div class="pt-2">
-          <!-- svelte-ignore a11y_interactive_supports_focus -->
-          <div
-            class={`relative h-14 rounded-full overflow-hidden select-none touch-pan-x transition-colors ${canSubmit ? 'bg-white/5 border border-white/10' : 'bg-white/[0.03] border border-white/5'}`}
-            role="slider"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(swipeProgress * 100)}
-            on:touchstart={handleSwipeStart}
-            on:touchmove={handleSwipeMove}
-            on:touchend={handleSwipeEnd}
-            on:mousedown={handleSwipeStart}
-            on:mousemove={handleSwipeMove}
-            on:mouseup={handleSwipeEnd}
-            on:mouseleave={handleSwipeEnd}
-          >
-            <!-- Progress trail (only shows when swiping) -->
-            {#if swipeCurrentX > 0}
-              <div
-                class={`absolute inset-y-0 left-0 rounded-full ${canSubmit ? 'bg-gradient-to-r from-emerald-500/30 to-emerald-400/40' : 'bg-gradient-to-r from-white/10 to-white/15'}`}
-                style="width: calc({swipeCurrentX}px + 56px)"
-              ></div>
-            {/if}
-
-            <!-- Swipe handle -->
-            <div
-              class={`absolute top-1 bottom-1 left-1 w-12 rounded-full shadow-lg flex items-center justify-center transition-colors ${creating ? 'bg-emerald-500' : canSubmit ? 'bg-gradient-to-br from-emerald-400 to-emerald-600' : 'bg-white/20'}`}
-              style="transform: translateX({swipeCurrentX}px)"
-            >
-              {#if creating}
-                <svg class="w-5 h-5 text-white animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-              {:else}
-                <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7" />
-                </svg>
-              {/if}
-            </div>
-
-            <!-- Label -->
-            <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <span class={`text-sm font-medium pl-14 ${canSubmit ? 'text-white/50' : 'text-white/35'}`}>
-                {creating ? 'Wird angelegt…' : swipeProgress > 0.5 ? 'Loslassen zum Anlegen' : 'Schieben zum Anlegen →'}
-              </span>
-            </div>
-
-            <!-- Destination indicator -->
-            <div class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-              <div 
-                class="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-colors {canSubmit && swipeProgress > 0.8 ? 'border-emerald-400 border-solid' : 'border-dashed border-white/20'}"
-              >
-                <svg 
-                  class="w-4 h-4 transition-colors {canSubmit && swipeProgress > 0.8 ? 'text-emerald-400' : 'text-white/20'}" 
-                  fill="none" 
-                  stroke="currentColor" 
-                  viewBox="0 0 24 24"
-                >
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+    </form>
+  </SideSheet>
 {/if}
 
 <!-- Floating Buttons - hidden when any modal is open -->
-{#if !anyModalOpen}
+<div class:invisible={anyModalOpen}>
   <!-- Floating button on desktop: back to dashboard -->
   <a
     href="/"
@@ -2432,13 +2163,13 @@
     <!-- Trigger button -->
     <button
       type="button"
-      class="h-14 w-14 rounded-full shadow-xl flex items-center justify-center active:scale-95 transition-all duration-200 {fabDockOpen ? 'bg-white/25 backdrop-blur-lg border border-white/20' : 'bg-gradient-to-br from-indigo-500 to-purple-600 border border-indigo-400/30'}"
+      class="h-14 w-14 rounded-full shadow-xl flex items-center justify-center active:scale-95 transition-all duration-200 {fabDockOpen ? 'bg-white/25 backdrop-blur-lg border border-white/20' : 'dashbo-primary'}"
       aria-label={fabDockOpen ? 'Aktionen schließen' : 'Aktionen öffnen'}
-      aria-expanded={fabDockOpen}
+      data-sheet-return aria-expanded={fabDockOpen}
       on:click={toggleFabDock}
     >
       <div class={cx('transition-transform duration-300', fabDockOpen && 'rotate-45')}>
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
         </svg>
       </div>
@@ -2455,14 +2186,14 @@
     >
       <div class="pointer-events-none select-none px-3 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 shadow-lg text-white/85 text-xs font-semibold tracking-wide">
         <span class="inline-flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-blue-400 shadow-[0_0_10px_rgba(96,165,250,0.6)]"></span>
+          <span class="dashbo-accent-dot w-2 h-2 rounded-full"></span>
           Termin
         </span>
       </div>
 
       <button
         type="button"
-        class="h-14 w-14 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform ring-2 ring-blue-300/20"
+        class="h-14 w-14 rounded-full dashbo-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
         aria-label="Neuen Termin erstellen"
         on:click={() => {
           clearFabDockTimer();
@@ -2471,7 +2202,7 @@
           quickAddOpen = true;
         }}
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
         </svg>
       </button>
@@ -2488,14 +2219,14 @@
     >
       <div class="pointer-events-none select-none px-3 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 shadow-lg text-white/85 text-xs font-semibold tracking-wide">
         <span class="inline-flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]"></span>
+          <span class="dashbo-accent-dot w-2 h-2 rounded-full"></span>
           ToDo
         </span>
       </div>
 
       <button
         type="button"
-        class="h-14 w-14 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform ring-2 ring-emerald-300/20"
+        class="h-14 w-14 rounded-full dashbo-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
         aria-label="ToDo erstellen"
         on:click={() => {
           clearFabDockTimer();
@@ -2503,7 +2234,7 @@
           openTodoCreateModal();
         }}
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
         </svg>
       </button>
@@ -2520,14 +2251,14 @@
     >
       <div class="pointer-events-none select-none px-3 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 shadow-lg text-white/85 text-xs font-semibold tracking-wide">
         <span class="inline-flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.6)]"></span>
+          <span class="dashbo-accent-dot w-2 h-2 rounded-full"></span>
           Notiz
         </span>
       </div>
 
       <button
         type="button"
-        class="h-14 w-14 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform ring-2 ring-amber-300/20"
+        class="h-14 w-14 rounded-full dashbo-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
         aria-label="Scribble Notiz erstellen"
         on:click={() => {
           clearFabDockTimer();
@@ -2535,7 +2266,7 @@
           scribbleModalOpen = true;
         }}
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
         </svg>
       </button>
@@ -2545,7 +2276,7 @@
   <!-- Desktop: keep classic floating add button -->
   <button
     type="button"
-    class="fixed z-50 h-14 w-14 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 shadow-lg hidden md:flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
+    class="fixed z-50 h-14 w-14 rounded-full dashbo-primary shadow-lg hidden md:flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
     class:bottom-24={scribbleEnabled}
     class:bottom-6={!scribbleEnabled}
     class:right-6={true}
@@ -2557,7 +2288,7 @@
     in:fly={{ y: 50, duration: 300 }}
     out:fade={{ duration: 150 }}
   >
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+    <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
       <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
     </svg>
   </button>
@@ -2566,18 +2297,18 @@
   {#if scribbleEnabled}
     <button
       type="button"
-      class="fixed bottom-6 right-6 z-50 h-14 w-14 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 shadow-lg hidden md:flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
+      class="fixed bottom-6 right-6 z-50 h-14 w-14 rounded-full dashbo-primary shadow-lg hidden md:flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
       aria-label="Scribble Notiz erstellen"
       on:click={() => (scribbleModalOpen = true)}
       in:fly={{ y: 50, duration: 300 }}
       out:fade={{ duration: 150 }}
     >
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
       </svg>
     </button>
   {/if}
-{/if}
+</div>
 
 <TodoModal
   open={todoCreateOpen}
@@ -2598,5 +2329,5 @@
   bind:open={scribbleModalOpen}
   authorName=""
   on:close={() => (scribbleModalOpen = false)}
-  on:save={handleScribbleSave}
+  onSave={handleScribbleSave}
 />

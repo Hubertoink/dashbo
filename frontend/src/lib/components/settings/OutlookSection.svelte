@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { isDesktop } from '$lib/desktop';
+  import HostedOutlook from './HostedOutlook.svelte';
+  import { settingsDraft } from '$lib/settingsDraft';
   import type { OutlookConnectionDto, OutlookStatusDto, TagColorKey } from '$lib/api';
 
   export let authed: boolean;
@@ -17,6 +20,23 @@
   export let doOutlookDisconnect: () => void | Promise<void>;
   export let doOutlookDisconnectConnection: (id: number) => void | Promise<void>;
   export let doOutlookSetConnectionColor: (id: number, c: TagColorKey) => void | Promise<void>;
+
+  const draft = settingsDraft();
+  let colors: Record<number, TagColorKey> = {};
+  function readColors(accounts: OutlookConnectionDto[]) {
+    for (const id of Object.keys(colors)) {
+      if (!accounts.some(account => account.id === Number(id))) draft.forget('outlook-color-' + id);
+    }
+    return Object.fromEntries(accounts.map(account =>
+      [account.id, draft.hydrate('outlook-color-' + account.id, account.color as TagColorKey)]));
+  }
+  $: colors = readColors(outlookConnections);
+  function selectColor(account: OutlookConnectionDto, color: TagColorKey) {
+    colors = {...colors, [account.id]: color};
+    outlookColorMenuFor = null;
+    draft.track('outlook-color-' + account.id, 'Outlook-Kontofarbe', account.color as TagColorKey, color,
+      selected => doOutlookSetConnectionColor(account.id, selected));
+  }
 
   // Use a more "serious" palette for Outlook connections so it reads differently
   // from tag/person colors.
@@ -45,6 +65,11 @@
   {#if !authed}
     <div class="text-white/40 text-sm">Login erforderlich</div>
   {:else}
+    {#if isDesktop()}
+      <HostedOutlook />
+      <h3 class="mb-2 text-sm font-medium">Direkte Outlook-Verbindung dieses PCs</h3>
+      <p class="mb-2 text-xs text-white/60">Für die Veröffentlichung lokaler Termine kannst du hier ein Outlook-Konto mit einer Desktop-Registrierung anmelden und den Sofort-Sync aktivieren.</p>
+    {/if}
     <div class="flex items-center justify-between gap-3">
       <div class="text-sm text-white/70">
         {#if (outlookConnections?.length ?? 0) > 0}
@@ -94,7 +119,7 @@
                   disabled={outlookBusy}
                   on:click|stopPropagation={() => (outlookColorMenuFor = outlookColorMenuFor === c.id ? null : c.id)}
                 >
-                  <span class={`w-3 h-3 rounded-full ${outlookDotClass(c.color as TagColorKey)}`}></span>
+                  <span class={`w-3 h-3 rounded-full ${outlookDotClass(colors[c.id])}`}></span>
                   <span class="text-white/70">Farbe</span>
                   <span class="text-white/50">▼</span>
                 </button>
@@ -104,7 +129,7 @@
                     {#each colorNames as col}
                       <button
                         class="w-full px-3 py-2 flex items-center gap-2 text-sm hover:bg-white/10"
-                        on:click={() => doOutlookSetConnectionColor(c.id, col as TagColorKey)}
+                        on:click={() => selectColor(c, col)}
                       >
                         <span class={`w-3 h-3 rounded-full ${outlookDotClass(col)}`}></span>
                         <span class="capitalize">{col}</span>

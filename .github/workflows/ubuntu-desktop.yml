@@ -1,0 +1,76 @@
+name: Ubuntu desktop packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/ubuntu-*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install Linux build and smoke-test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file patchelf libfuse2t64 \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev \
+            libssl-dev libdbus-1-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
+            gstreamer1.0-pulseaudio dbus-daemon gnome-keyring xauth xvfb xdotool sqlite3
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install locked JavaScript dependencies and check the frontend
+        run: |
+          npm ci
+          npm --prefix frontend ci
+          npm --prefix frontend run check
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 > /dev/null
+
+      - name: Build Debian package and AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: '1'
+        run: npm run desktop:build -- --bundles deb,appimage
+
+      - name: Exercise the Linux credential store
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/keyring-test/data"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/keyring-test/run"
+          install -d -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "ephemeral-ci" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            cargo test --locked --release --manifest-path src-tauri/Cargo.toml system_secret_service_roundtrip -- --ignored
+          '
+
+      - name: Install and exercise both packages
+        run: bash scripts/test_ubuntu_packages.sh
+
+      - name: Upload packages and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashbohub-ubuntu-x86_64
+          path: ubuntu-packages/
+          if-no-files-found: error
+          compression-level: 0

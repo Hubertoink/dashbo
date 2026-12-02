@@ -1,0 +1,14 @@
+{
+  "build": {
+    "beforeBundleCommand": "node scripts/prepare-muso.mjs"
+  },
+  "bundle": {
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/install-muso.nsh"
+      }
+    }
+  }
+}

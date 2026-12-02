@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
+  import ExpandIcon from './ExpandIcon.svelte';
   import { fetchNews, type NewsItemDto, type NewsResponseDto } from '$lib/api';
 
   export let variant: 'panel' | 'plain' = 'panel';
@@ -10,6 +11,8 @@
   export let linkTarget: import('$lib/api').NewsLinkTarget = 'same';
   export let onToggleExpand: (() => void) | null = null;
 
+  import { isDesktop } from '$lib/desktop';
+  let staleAt: string | null = null;
   let items: NewsItemDto[] = [];
   let loading = true;
   let source: NewsResponseDto['source'] = 'zeit';
@@ -30,7 +33,7 @@
   const NEWS_CACHE_TTL_MS = 5 * 60 * 1000;
 
   function loadFromCache(): boolean {
-    if (typeof localStorage === 'undefined') return false;
+    if (isDesktop() || typeof localStorage === 'undefined') return false;
     try {
       const raw = localStorage.getItem(NEWS_CACHE_KEY);
       if (!raw) return false;
@@ -52,11 +55,12 @@
     if (showLoading) loading = true;
     try {
       const r = await fetchNews();
+      staleAt = r.stale ? (r.fetchedAt ?? null) : null;
       source = r.source;
       items = (r.items ?? []).slice(0, MAX_ITEMS);
       startPageRotation();
 
-      if (typeof localStorage !== 'undefined') {
+      if (!isDesktop() && typeof localStorage !== 'undefined') {
         try {
           localStorage.setItem(NEWS_CACHE_KEY, JSON.stringify({ at: Date.now(), source, items }));
         } catch {
@@ -166,7 +170,7 @@
     <div class="mb-2 flex items-center justify-between">
       <div class="text-base font-semibold">News</div>
       <div class="flex items-center gap-2">
-        <div class={`text-xs ${tone === 'dark' ? 'text-zinc-700/75' : 'text-white/60'}`}>RSS</div>
+        <div class={`text-xs ${tone === 'dark' ? 'text-zinc-700/75' : 'text-white/60'}`}>{staleAt ? 'Stand ' + new Date(staleAt).toLocaleString('de-DE') : 'RSS'}</div>
         {#if onToggleExpand}
           <button
             type="button"
@@ -176,15 +180,10 @@
                 : 'text-white/60 hover:text-white hover:bg-white/10'
             }`}
             on:click|stopPropagation={onToggleExpand}
+            aria-expanded={expanded} aria-label={expanded ? 'News verkleinern' : 'News vergrößern'}
             title={expanded ? 'Verkleinern' : 'Vergrößern'}
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              {#if expanded}
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 14h6m0 0v6m0-6L3 21M20 10h-6m0 0V4m0 6l7-7" />
-              {:else}
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
-              {/if}
-            </svg>
+            <ExpandIcon {expanded} />
           </button>
         {/if}
       </div>
@@ -198,7 +197,7 @@
       {@const start = expanded ? 0 : page * pageSize}
       {@const view = expanded ? displayItems : items.slice(start, start + pageSize)}
       <div
-        class="relative {expanded ? 'flex-1 overflow-y-auto' : 'overflow-hidden news-height'}"
+        data-widget-scroll class="relative {expanded ? 'flex-1 overflow-y-auto hover-scroll' : 'overflow-hidden news-height'}"
         class:news-height--compact={compact && !expanded}
       >
         {#key expanded ? 'expanded' : page}

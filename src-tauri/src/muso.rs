@@ -1,0 +1,545 @@
+use serde_json::{json, Value};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::Mutex,
+    time::Duration,
+};
+use tauri::Manager;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    time::{sleep, timeout},
+};
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MusicQuery {
+    artist: Option<String>,
+    genre: Option<String>,
+    room: Option<String>,
+    album: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    year: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<Collection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    crate_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exclude_album_ids: Option<Vec<String>>,
+}
+
+#[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Collection {
+    New,
+    Crates,
+}
+
+impl MusicQuery {
+    fn valid(&self, action: &str) -> bool {
+        let scoped = matches!(action, "findCollectionMusic" | "playCollectionMusic");
+        let other = matches!(action, "findOtherMusic" | "playOtherMusic");
+        let exact = action == "playMusicById";
+        (other || exact || self.category.is_some() == scoped)
+            && (self.crate_name.is_none() || self.category == Some(Collection::Crates))
+            && (!exact || self.album_id.is_some())
+            && self.album_id.as_deref().is_none_or(|id| {
+                (other || exact || matches!(action, "findMusic" | "findCollectionMusic"))
+                    && valid_album_id(id)
+            })
+            && self.exclude_album_ids.as_ref().is_none_or(|ids| {
+                other && ids.len() <= 128 && ids.iter().all(|id| valid_album_id(id))
+            })
+            && (action != "playArtist" || self.artist.is_some())
+            && self.year.is_none_or(|year| (1..=9999).contains(&year))
+            && (action == "findMusic"
+                || other
+                || exact
+                || scoped
+                || self.artist.is_some()
+                || self.genre.is_some()
+                || self.album.is_some()
+                || self.year.is_some())
+            && [
+                &self.artist,
+                &self.genre,
+                &self.album,
+                &self.room,
+                &self.crate_name,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|text| {
+                !text.trim().is_empty()
+                    && text.chars().count() <= 160
+                    && !text.chars().any(char::is_control)
+            })
+    }
+
+    fn confirms_album(&self, record: &Value) -> bool {
+        record["albumId"].as_str().is_some_and(|id| {
+            valid_album_id(id)
+                && self
+                    .album_id
+                    .as_deref()
+                    .is_none_or(|expected| id == expected)
+                && !self
+                    .exclude_album_ids
+                    .iter()
+                    .flatten()
+                    .any(|excluded| id == excluded)
+        })
+    }
+}
+
+fn valid_album_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 160 && id.trim() == id && !id.chars().any(char::is_control)
+}
+
+fn library_request(action: &str, query: Option<&MusicQuery>) -> Result<bool, String> {
+    let valid = match action {
+        "listCrates" => query.is_none(),
+        "playArtist"
+        | "playMusic"
+        | "findMusic"
+        | "findOtherMusic"
+        | "playOtherMusic"
+        | "playMusicById"
+        | "playCollectionMusic"
+        | "findCollectionMusic" => query.is_some_and(|q| q.valid(action)),
+        "status" | "open" | "play" | "pause" | "previous" | "next" | "volume" | "setVolume"
+        | "cover" | "outputs" | "selectOutput"
+            if query.is_none() =>
+        {
+            return Ok(false)
+        }
+        _ => return Err("Unbekannter oder ungültiger Muso-Befehl.".into()),
+    };
+    if valid {
+        Ok(true)
+    } else {
+        Err("Ungültige Muso-Suchanfrage.".into())
+    }
+}
+
+const MAX_REPLY: u64 = 1100 * 1024;
+static LAUNCHED: Mutex<Option<Child>> = Mutex::new(None);
+
+fn endpoint(dir: &Path) -> io::Result<String> {
+    let id = std::fs::read_to_string(dir.join("desktop-control-v1"))?;
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Ungültige Muso-Verbindungsdatei",
+        ));
+    }
+    Ok(id)
+}
+
+#[cfg(windows)]
+async fn connect(dir: &Path) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    let path = format!(r"\\.\pipe\muso-v1-{}", endpoint(dir)?);
+    for _ in 0..40 {
+        // SECURITY_IDENTIFICATION: the server cannot impersonate the Dashbo process.
+        match ClientOptions::new()
+            .security_qos_flags(0x0001_0000)
+            .open(&path)
+        {
+            Err(e) if e.raw_os_error() == Some(231) => sleep(Duration::from_millis(50)).await,
+            result => return result,
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "Muso bearbeitet noch einen Befehl",
+    ))
+}
+
+#[cfg(unix)]
+async fn connect(dir: &Path) -> io::Result<tokio::net::UnixStream> {
+    let address = std::env::temp_dir()
+        .join(format!("muso-v1-{}", endpoint(dir)?))
+        .join("socket");
+    tokio::net::UnixStream::connect(address).await
+}
+
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    action: &str,
+    value: Option<i64>,
+    query: Option<MusicQuery>,
+) -> Result<Value, String> {
+    let mut request =
+        serde_json::to_vec(&json!({"version":1,"action":action,"value":value,"query":query}))
+            .map_err(|e| e.to_string())?;
+    request.push(b'\n');
+    let reply: io::Result<Value> = async {
+        stream.write_all(&request).await?;
+        let mut bytes = vec![];
+        let mut reader = BufReader::new(&mut stream).take(MAX_REPLY);
+        reader.read_until(b'\n', &mut bytes).await?;
+        if bytes.last() != Some(&b'\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unvollständige Antwort von Muso",
+            ));
+        }
+        let _ = stream.write_u8(1).await;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+    .await;
+    let reply = reply.map_err(|e| format!("Muso-Verbindung unterbrochen: {e}"))?;
+    if reply["version"] != 1 {
+        return Err("Diese Muso-Steuerschnittstelle ist inkompatibel.".into());
+    }
+    if let Some(e) = reply["error"].as_str() {
+        if matches!(
+            action,
+            "findOtherMusic" | "playOtherMusic" | "playMusicById"
+        ) && e == "Invalid Muso control request"
+        {
+            return Err("Diese Muso-Version unterstützt diese Albumauswahl noch nicht. Bitte Muso aktualisieren.".into());
+        }
+        if matches!(
+            action,
+            "listCrates" | "findCollectionMusic" | "playCollectionMusic"
+        ) && e == "Invalid Muso control request"
+        {
+            return Err("Diese Muso-Version unterstützt keine Bibliotheksabfragen für NEU oder Crates. Bitte Muso aktualisieren.".into());
+        }
+        return Err(e.strip_prefix("Error: ").unwrap_or(e).into());
+    }
+    let data = reply
+        .get("data")
+        .ok_or("Muso hat kein Ergebnis bestätigt.")?;
+    if let Some(q) = query {
+        match action {
+            "playOtherMusic" | "playMusicById" if !q.confirms_album(data) => {
+                return Err(
+                    "Muso hat die Wiedergabe des gewünschten Albums nicht bestätigt.".into(),
+                );
+            }
+            "findMusic" | "findCollectionMusic" | "findOtherMusic"
+                if (q.album_id.is_some() || action == "findOtherMusic")
+                    && !data.as_array().is_some_and(|rows| {
+                        rows.len() <= 3 && rows.iter().all(|row| q.confirms_album(row))
+                    }) =>
+            {
+                return Err("Ungültige Suchergebnisse von Muso.".into());
+            }
+            _ => {}
+        }
+    }
+    Ok(data.clone())
+}
+
+#[cfg(windows)]
+fn registered_player() -> Option<PathBuf> {
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY},
+        RegKey,
+    };
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .find_map(|hive| {
+            let key = RegKey::predef(hive)
+                .open_subkey_with_flags(r"Software\muso\Muso", KEY_READ | KEY_WOW64_64KEY)
+                .ok()?;
+            let path =
+                PathBuf::from(key.get_value::<std::ffi::OsString, _>("").ok()?).join("muso.exe");
+            (path.is_absolute() && path.is_file()).then_some(path)
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_player(dashboard: &Path) -> PathBuf {
+    dashboard
+        .parent()
+        .map(|dir| dir.join("dashbo-muso"))
+        .filter(|player| player.is_file())
+        .unwrap_or_else(|| PathBuf::from("muso"))
+}
+
+fn launch() -> Result<(), String> {
+    let mut child = LAUNCHED
+        .lock()
+        .map_err(|_| "Muso-Startstatus nicht verfügbar")?;
+    if let Some(process) = child.as_mut() {
+        if process.try_wait().map_err(|e| e.to_string())?.is_none() {
+            return Ok(());
+        }
+    }
+    let configured = std::env::var_os("MUSO_EXECUTABLE").map(PathBuf::from);
+    #[cfg(windows)]
+    let installed = registered_player().or_else(|| {
+        ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(|p| PathBuf::from(p).join("Muso").join("muso.exe"))
+            .find(|p| p.is_file())
+    });
+    #[cfg(target_os = "linux")]
+    let installed = Some(linux_player(
+        &std::env::current_exe().map_err(|e| e.to_string())?,
+    ));
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let installed = Some(PathBuf::from("muso"));
+    let exe = configured.or(installed).ok_or(
+        "Muso wurde nicht gefunden. Bitte die Desktop-Version mit Dashbo-Steuerung installieren.",
+    )?;
+    let mut command = Command::new(&exe);
+    #[cfg(target_os = "linux")]
+    if exe.file_name().is_some_and(|name| name == "dashbo-muso") {
+        // The AppImage belongs to Dashbohub. The child must not treat it as Muso's updater target.
+        command.env_remove("APPIMAGE");
+    }
+    *child = Some(
+        command
+            .spawn()
+            .map_err(|e| format!("Muso konnte nicht gestartet werden: {e}"))?,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn muso_command(
+    app: tauri::AppHandle,
+    action: String,
+    value: Option<i64>,
+    query: Option<MusicQuery>,
+) -> Result<Value, String> {
+    let library_action = library_request(&action, query.as_ref())?;
+    if library_action && value.is_some() {
+        return Err("Ein numerischer Steuerwert ist für Muso-Bibliotheksabfragen ungültig.".into());
+    }
+    if action == "setVolume" && !matches!(value, Some(0..=100)) {
+        return Err("Die Lautstärke muss zwischen 0 und 100 liegen.".into());
+    }
+    let dir = app
+        .path()
+        .data_dir()
+        .map_err(|e| e.to_string())?
+        .join("app.muso.player");
+    let stream = match connect(&dir).await {
+        Ok(stream) => stream,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            if action != "open" && !library_action {
+                return Err("Muso ist nicht verbunden.".into());
+            }
+            launch()?;
+            let mut connection = None;
+            for _ in 0..30 {
+                sleep(Duration::from_millis(250)).await;
+                if let Ok(stream) = connect(&dir).await {
+                    connection = Some(stream);
+                    break;
+                }
+            }
+            connection.ok_or("Muso wurde geöffnet. Für das Widget wird eine Muso-Version mit Dashbo-Steuerung benötigt.")?
+        }
+        Err(e) => return Err(format!("Muso-Verbindung fehlgeschlagen: {e}")),
+    };
+    #[cfg(windows)]
+    if action == "open" {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            System::Pipes::GetNamedPipeServerProcessId,
+            UI::WindowsAndMessaging::AllowSetForegroundWindow,
+        };
+        // The dashboard received the click. Let the connected Muso process take focus.
+        let mut pid = 0;
+        unsafe {
+            if GetNamedPipeServerProcessId(stream.as_raw_handle(), &mut pid) != 0 && pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+    let deadline = if library_action { 60 } else { 22 };
+    timeout(
+        Duration::from_secs(deadline),
+        exchange(stream, &action, value, query),
+    )
+    .await
+    .map_err(|_| "Muso hat den Befehl nicht rechtzeitig bestätigt.".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(value: Value) -> MusicQuery {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn rejects_scope_mismatches_before_connecting_or_starting_muso() {
+        let crates = query(json!({"category":"crates","crateName":"Nachts","year":1994}));
+        for action in ["findCollectionMusic", "playCollectionMusic"] {
+            assert!(library_request(action, Some(&crates)).unwrap());
+            assert!(library_request(action, Some(&query(json!({"category":"new"})))).unwrap());
+            assert!(library_request(action, Some(&query(json!({"year":1994})))).is_err());
+            for invalid in [
+                json!({"crateName":"A"}),
+                json!({"category":"new","crateName":"A"}),
+                json!({"category":"crates","crateName":" "}),
+                json!({"category":"crates","crateName":"A\n"}),
+                json!({"category":"crates","crateName":"ü".repeat(161)}),
+            ] {
+                assert!(library_request(action, Some(&query(invalid))).is_err());
+            }
+        }
+        for action in [
+            "findMusic",
+            "playMusic",
+            "playArtist",
+            "listCrates",
+            "play",
+            "unknown",
+        ] {
+            assert!(library_request(action, Some(&crates)).is_err());
+        }
+        assert!(library_request("listCrates", None).unwrap());
+        assert!(serde_json::from_value::<MusicQuery>(json!({"category":"all"})).is_err());
+        assert!(serde_json::from_value::<MusicQuery>(
+            json!({"category":"crates","crate_name":"A"})
+        )
+        .is_err());
+        let old = query(json!({"artist":"Test"}));
+        assert_eq!(
+            serde_json::to_value(old).unwrap(),
+            json!({"artist":"Test","genre":null,"room":null,"album":null})
+        );
+    }
+
+    #[test]
+    fn validates_exact_and_alternative_album_queries_before_starting_muso() {
+        let valid = json!({"albumId":"db:next","excludeAlbumIds":["db:prev"],"category":"crates","crateName":"Fixture"});
+        for action in ["findOtherMusic", "playOtherMusic"] {
+            assert!(library_request(action, Some(&query(valid.clone()))).unwrap());
+            assert!(library_request(action, Some(&query(json!({})))).unwrap());
+            for bad in [
+                json!({"category":"new","crateName":"Fixture"}),
+                json!({"albumId":" x"}),
+                json!({"excludeAlbumIds":["x\n"]}),
+                json!({"excludeAlbumIds":["ü".repeat(81)]}),
+                json!({"excludeAlbumIds":vec!["x";129]}),
+            ] {
+                assert!(library_request(action, Some(&query(bad))).is_err());
+            }
+        }
+        for action in [
+            "playMusic",
+            "findMusic",
+            "playCollectionMusic",
+            "playMusicById",
+        ] {
+            assert!(library_request(action, Some(&query(valid.clone()))).is_err());
+        }
+        let exact = query(json!({"albumId":"db:next","category":"new"}));
+        assert!(library_request("playMusicById", Some(&exact)).unwrap());
+        assert!(library_request("playCollectionMusic", Some(&exact)).is_err());
+        assert!(
+            library_request("playMusicById", Some(&query(json!({"album":"Fixture"})))).is_err()
+        );
+    }
+
+    #[test]
+    fn alternatives_require_the_distinct_local_id_in_the_reply() {
+        let q = query(json!({"excludeAlbumIds":["local:1"]}));
+        for reply in [
+            json!({"albumId":"local:1","album":"Different title"}),
+            json!({"album":"local:2"}),
+            json!({"albumId":null}),
+            json!({"albumId":" local:2"}),
+        ] {
+            assert!(!q.confirms_album(&reply));
+        }
+        assert!(q.confirms_album(&json!({"albumId":"local:2"})));
+        let exact = query(json!({"albumId":"local:1"}));
+        assert!(!exact.confirms_album(&json!({"albumId":"local:2","album":"Same title"})));
+        assert!(exact.confirms_album(&json!({"albumId":"local:1"})));
+    }
+
+    #[test]
+    fn collection_wire_protocol_preserves_scope_and_surfaces_legacy_rejections() {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                for (action, input, reply) in [
+                    (
+                        "findCollectionMusic",
+                        Some(json!({"category":"crates","crateName":"Nachts","year":1994})),
+                        json!({"data":[]}),
+                    ),
+                    (
+                        "playCollectionMusic",
+                        Some(json!({"category":"new"})),
+                        json!({"error":"Invalid Muso control request"}),
+                    ),
+                    (
+                        "playCollectionMusic",
+                        Some(json!({"category":"crates","crateName":"Leer"})),
+                        json!({"error":"Kiste ist leer"}),
+                    ),
+                    ("listCrates", None, json!({"data":["Nachts"]})),
+                    (
+                        "findOtherMusic",
+                        Some(json!({"category":"crates","crateName":"Nachts","excludeAlbumIds":["a"]})),
+                        json!({"data":[{"albumId":"b"}]}),
+                    ),
+                    ("findOtherMusic", Some(json!({})), json!({"data":[]})),
+                    ("playOtherMusic", Some(json!({"excludeAlbumIds":["a"]})), json!({"data":{"albumId":"b"}})),
+                    ("playOtherMusic", Some(json!({})), json!({"error":"Invalid Muso control request"})),
+                    ("playMusicById", Some(json!({"albumId":"b"})), json!({"error":"Invalid Muso control request"})),
+                    ("playMusicById", Some(json!({"albumId":"b"})), json!({"data":{"albumId":"b"}})),
+                ] {
+                    let (client, server) = tokio::io::duplex(8192);
+                    let mut envelope = reply.clone();
+                    envelope["version"] = json!(1);
+                    let expected = input.clone();
+                    let peer = tokio::spawn(async move {
+                        let mut stream = BufReader::new(server);
+                        let mut line = String::new();
+                        stream.read_line(&mut line).await.unwrap();
+                        let request: Value = serde_json::from_str(&line).unwrap();
+                        assert_eq!(request["action"], action);
+                        if let Some(fields) = expected {
+                            assert_eq!(request["query"]["category"], fields["category"]);
+                            assert_eq!(request["query"].get("crateName"), fields.get("crateName"));
+                            assert_eq!(request["query"].get("year"), fields.get("year"));
+                            assert_eq!(request["query"].get("albumId"), fields.get("albumId"));
+                            assert_eq!(request["query"].get("excludeAlbumIds"), fields.get("excludeAlbumIds"));
+                        } else {
+                            assert!(request["query"].is_null());
+                        }
+                        let response = format!("{envelope}\n");
+                        stream
+                            .get_mut()
+                            .write_all(response.as_bytes())
+                            .await
+                            .unwrap();
+                        assert_eq!(stream.read_u8().await.unwrap(), 1);
+                    });
+                    let result = exchange(client, action, None, input.map(query)).await;
+                    peer.await.unwrap();
+                    if reply["error"] == "Invalid Muso control request" {
+                        assert!(result.unwrap_err().contains("Muso aktualisieren"));
+                    } else if let Some(error) = reply["error"].as_str() {
+                        assert_eq!(result.unwrap_err(), error);
+                    } else {
+                        assert_eq!(result.unwrap(), reply["data"]);
+                    }
+                }
+            });
+    }
+}

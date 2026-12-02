@@ -1,19 +1,21 @@
 <script lang="ts">
+  import { mediaUrl, isDesktop } from '$lib/desktop';
   import type { SettingsDto } from '$lib/api';
+  import LivingFieldProperties from './LivingFieldProperties.svelte';
+  import type { FieldAppearance } from '$lib/livingField/appearance';
+  import { DEFAULT_BACKGROUND } from '$lib/planner/preferences';
+  import LivingField from '$lib/components/LivingField.svelte';
 
   export let authed: boolean;
   export let settings: SettingsDto | null;
 
   export let backgroundRotateEnabled: boolean;
-  export let rotateSaving: boolean;
-  export let rotateError: string | null;
-  export let saveBackgroundRotate: () => void | Promise<void>;
+  export let backgroundLivingFieldEnabled: boolean;
+  export let livingFieldAppearance: FieldAppearance;
+  let editingField = false;
 
   export let backgroundRotateImages: string[];
-  export let rotateImagesSaving: boolean;
-  export let rotateImagesError: string | null;
   export let toggleRotateImage: (filename: string) => void;
-  export let saveBackgroundRotateImages: () => void | Promise<void>;
 
   export let uploadFiles: File[];
   export let savingBg: boolean;
@@ -30,46 +32,45 @@
   export let deletingBg: boolean;
   export let requestDeleteBg: (filename: string) => void;
 
-  // Toast state
-  let showSaveSuccess = false;
-  let showRotateSaveSuccess = false;
-  let showRotateImagesSaveSuccess = false;
-
-  async function handleChooseBg(filename: string) {
-    if (backgroundRotateEnabled) {
-      toggleRotateImage(filename);
-      return;
-    }
-    await chooseBg(filename);
-    showSaveSuccess = true;
-    setTimeout(() => (showSaveSuccess = false), 2000);
+  export let selectedBackground: string | null;
+  function handleChooseBg(filename: string) {
+    if (backgroundRotateEnabled) toggleRotateImage(filename);
+    else chooseBg(filename);
   }
 
-  async function handleSaveRotate() {
-    await saveBackgroundRotate();
-    if (!rotateError) {
-      showRotateSaveSuccess = true;
-      setTimeout(() => (showRotateSaveSuccess = false), 2000);
-    }
-  }
-
-  async function handleSaveRotateImages() {
-    await saveBackgroundRotateImages();
-    if (!rotateImagesError) {
-      showRotateImagesSaveSuccess = true;
-      setTimeout(() => (showRotateImagesSaveSuccess = false), 2000);
-    }
-  }
-
-  $: selectedBg = settings?.background ?? null;
   $: images = settings?.images ?? [];
   $: hasImages = images.length > 0;
   $: rotateSet = new Set(backgroundRotateImages ?? []);
+  $: previewName = backgroundRotateEnabled ? (images.find(name => !rotateSet.size || rotateSet.has(name)) ?? images[0]) : selectedBackground ?? images[0];
+  $: previewUrl = previewName ? mediaUrl(previewName) : DEFAULT_BACKGROUND;
 </script>
 
 <!-- Hintergründe -->
 <div class="bg-white/5 rounded-xl p-4" id="section-background">
   <div class="font-medium mb-1">Hintergrund</div>
+  {#if isDesktop()}
+    <fieldset class="mode-picker" disabled={!authed || !settings}>
+      <legend class="sr-only">Dashboard-Hintergrund</legend>
+      <label class:chosen={!backgroundLivingFieldEnabled}>
+        <input type="radio" name="dashboard-background" bind:group={backgroundLivingFieldEnabled} value={false} />
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.5"/><path d="m4 17 4-4 3 3 4-6 6 7"/></svg>
+        Bilder
+      </label>
+      <label class:chosen={backgroundLivingFieldEnabled}>
+        <input type="radio" name="dashboard-background" bind:group={backgroundLivingFieldEnabled} value={true} on:click={() => { if (backgroundLivingFieldEnabled) editingField=true; }} />
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12c4 0 3-7 7-7s3 14 7 14 3-7 6-7M2 16c4 0 5-6 8-6s3 5 6 5 3-7 6-7"/></svg>
+        Living Field
+      </label>
+    </fieldset>
+  {/if}
+  {#if isDesktop() && backgroundLivingFieldEnabled}
+    <button type="button" class="field-preview" aria-label="Living Field anpassen" on:click={() => editingField = true}
+      style:background-image={livingFieldAppearance.overlay ? `url('${previewUrl}')` : undefined}>
+      <LivingField preview appearance={livingFieldAppearance} /><span>Anpassen</span>
+    </button>
+    <p class="mt-2 text-xs text-white/65">Ein animiertes Feld, das auf die Sprachsteuerung reagiert.</p>
+  {/if}
+  {#if !isDesktop() || !backgroundLivingFieldEnabled || livingFieldAppearance.overlay}
   <p class="text-xs text-white/50 mb-4">
     Lade Bilder hoch und wähle eines als Hintergrund aus. Du kannst auch den Zufallsmodus aktivieren.
   </p>
@@ -83,7 +84,7 @@
             type="checkbox"
             class="rounded bg-white/10 border-0 cursor-pointer"
             bind:checked={backgroundRotateEnabled}
-            disabled={!authed || rotateSaving}
+            disabled={!authed}
           />
           Zufälliger Wechsel
         </label>
@@ -95,27 +96,9 @@
           {/if}
         </p>
       </div>
-      <div class="flex items-center gap-2">
-        {#if showRotateSaveSuccess}
-          <span class="text-xs text-emerald-400 flex items-center gap-1">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-            </svg>
-            Gespeichert
-          </span>
-        {/if}
-        <button
-          class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50 transition-colors"
-          on:click={handleSaveRotate}
-          disabled={!authed || rotateSaving}
-        >
-          {rotateSaving ? 'Speichern…' : 'Speichern'}
-        </button>
-      </div>
+
     </div>
-    {#if rotateError}
-      <div class="text-red-400 text-xs mt-2">{rotateError}</div>
-    {/if}
+
   </div>
 
   <!-- Upload-Bereich -->
@@ -154,7 +137,7 @@
       <button
         class={`h-9 px-4 rounded-lg text-sm font-medium disabled:opacity-50 transition-colors ${
           uploadFiles.length > 0 && !savingBg
-            ? 'bg-emerald-500/30 hover:bg-emerald-500/40'
+            ? 'dashbo-primary'
             : 'bg-white/20 hover:bg-white/25'
         }`}
         on:click={doUpload}
@@ -196,43 +179,12 @@
           Bild auswählen ({images.length})
         {/if}
       </div>
-      {#if backgroundRotateEnabled}
-        <div class="flex items-center gap-2">
-          {#if showRotateImagesSaveSuccess}
-            <span class="text-xs text-emerald-400 flex items-center gap-1">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-              Gespeichert
-            </span>
-          {/if}
-          <button
-            class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50 transition-colors"
-            on:click={handleSaveRotateImages}
-            disabled={!authed || rotateImagesSaving}
-          >
-            {rotateImagesSaving ? 'Speichern…' : 'Auswahl speichern'}
-          </button>
-        </div>
-      {:else}
-      {#if showSaveSuccess}
-        <span class="text-xs text-emerald-400 flex items-center gap-1">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-          Hintergrund gespeichert
-        </span>
-      {/if}
-      {/if}
-    </div>
 
-    {#if backgroundRotateEnabled && rotateImagesError}
-      <div class="text-red-400 text-xs mb-2">{rotateImagesError}</div>
-    {/if}
+    </div>
 
     <div class="grid grid-cols-4 gap-2">
       {#each images as img}
-        {@const isSelected = !backgroundRotateEnabled && selectedBg === img}
+        {@const isSelected = !backgroundRotateEnabled && selectedBackground === img}
         {@const isIncluded = backgroundRotateEnabled ? (rotateSet.size === 0 ? true : rotateSet.has(img)) : false}
         <div class="relative group">
           <button
@@ -245,8 +197,8 @@
             disabled={!authed || savingBg || deletingBg}
             aria-label="Hintergrund auswählen"
           >
-            <img class="w-full h-full object-cover" src={`/api/media/${img}`} alt={img} />
-            
+            <img class="w-full h-full object-cover" src={mediaUrl(img)} alt={img} />
+
             <!-- Overlay für ausgewähltes Bild -->
             {#if isSelected}
               <div class="absolute inset-0 bg-emerald-500/20 flex items-center justify-center">
@@ -310,4 +262,21 @@
       Noch keine Hintergründe hochgeladen.
     </div>
   {/if}
+  {/if}
 </div>
+
+{#if editingField}
+  <LivingFieldProperties appearance={livingFieldAppearance} imageUrl={previewUrl} primaryLabel="Übernehmen"
+    onClose={() => editingField=false} onSave={value => {livingFieldAppearance=value; editingField=false;}} />
+{/if}
+<style>
+  .field-preview span { position:absolute; right:.6rem; bottom:.6rem; padding:.25rem .55rem; background:#14191cdd; color:white; border:1px solid #ffffff42; border-radius:.4rem; font-size:.75rem; }
+  .field-preview:focus-visible { outline:2px solid var(--dashbo-accent-light,#9bd9c7); outline-offset:2px; }
+  .mode-picker { display:flex; flex-wrap:wrap; gap:.3rem; width:fit-content; margin:.65rem 0 1rem; padding:.25rem; border:1px solid #ffffff20; border-radius:.75rem; background:#0003; }
+  .mode-picker label { display:flex; align-items:center; gap:.45rem; position:relative; padding:.5rem .85rem; border:1px solid transparent; border-radius:.5rem; color:#ffffffa8; font-size:.84rem; cursor:pointer; }
+  .mode-picker label.chosen { color:var(--dashbo-accent-light,#9bd9c7); border-color:color-mix(in srgb,var(--dashbo-accent) 48%,transparent); background:color-mix(in srgb,var(--dashbo-accent) 17%,transparent); }
+  .mode-picker label:focus-within { outline:2px solid var(--dashbo-accent-light,#9bd9c7); outline-offset:2px; }
+  .mode-picker input { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+  .mode-picker svg { width:1rem; height:1rem; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
+  .field-preview { position:relative; overflow:hidden; width:100%; height:clamp(7rem,20vw,12rem); border:1px solid #ffffff20; border-radius:.65rem; background:#10141e center/cover; }
+</style>

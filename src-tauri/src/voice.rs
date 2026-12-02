@@ -1,0 +1,679 @@
+use crate::store::{required, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use reqwest::blocking::{multipart, Client, Response};
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+mod calendar_change;
+mod calendar_plan;
+mod connection;
+mod dates;
+mod music_collections;
+mod music_intent;
+mod music_year;
+mod readback;
+
+const BASE: &str = "https://api.openai.com/v1";
+pub const SERVICE: &str = "Dashbohub.OpenAI";
+pub fn credential_id(db: &Connection, user: i64) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT value FROM user_settings WHERE user_id=? AND key='voice.credential'",
+        [user],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn decoded(response: Response) -> Result<Value> {
+    match response.status().as_u16() {
+        200..=299 => Ok(response.json()?),
+        401 | 403 => Err("OpenAI hat den Schlüssel oder den Modellzugriff abgelehnt.".into()),
+        429 => Err("Das Kontingent oder Anfragelimit deines OpenAI-Kontos ist erreicht.".into()),
+        status => Err(format!("OpenAI konnte die Anfrage nicht ausführen (HTTP {status}).").into()),
+    }
+}
+
+fn tool(name: &str, description: &str, properties: Value) -> Value {
+    let fields: Vec<_> = properties.as_object().unwrap().keys().collect();
+    json!({"type":"function","name":name,"description":description,"strict":true,
+        "parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}})
+}
+
+const CLARIFICATIONS: &[(&str, &str)] = &[
+    ("date", "Welchen Tag meinst du?"),
+    ("month", "Welchen Monat meinst du für diesen Zeitraum?"),
+    ("range", "Von welchem Datum bis einschließlich welchem Datum geht der Zeitraum?"),
+    ("recurrence", "In welchem Rhythmus und an welchem Tag soll sich der Termin wiederholen?"),
+    ("unsupported_recurrence", "Ich kann wöchentlich an einem Wochentag oder monatlich am gleichen Kalendertag wiederholen. Welchen Rhythmus möchtest du?"),
+    ("time", "Um wie viel Uhr beginnt der Termin?"),
+    ("end_time", "Um wie viel Uhr endet der Termin?"),
+    ("title", "Wie soll der Termin heißen?"),
+    ("change_title", "Welchen bestehenden Termin meinst du? Wie heißt er?"),
+    ("change_source", "An welchem Datum und gegebenenfalls um wie viel Uhr steht der ursprüngliche Termin im Kalender?"),
+    ("change_target", "Auf welchen Tag oder welche Uhrzeit möchtest du den Termin verschieben?"),
+    ("person", "Welche Kalenderperson meinst du?"),
+    ("category", "Welche Kalenderkategorie meinst du?"),
+    (
+        "music_filter",
+        "Welchen Künstler, welches Album oder welches Genre meinst du?",
+    ),
+    ("room", "In welchem Raum möchtest du Musik hören?"),
+    ("music_year", "Welches Erscheinungsjahr meinst du?"),
+    ("music_crate", "Welche Crate meinst du?"),
+    ("multiple", "Welchen Auftrag soll ich zuerst ausführen?"),
+    (
+        "unsupported",
+        "Soll ich dir beim Kalender oder bei der Musik helfen?",
+    ),
+    ("unclear", "Was möchtest du tun?"),
+];
+
+fn tools(catalog: &Value) -> Value {
+    let string = json!({"type":"string"});
+    let optional = json!({"type":["string","null"]});
+    let date_reference = json!({"type":["string","null"],"description":"Vollständiger wörtlicher Datumsausdruck aus der aktuellen Äußerung, inklusive Wochenbezug (z. B. „am Freitag“, „Freitag nächste Woche“, „an diesem Tag“). Bei mehreren oder nur früher genannten Datumsangaben null."});
+    let persons = calendar_choices(&catalog["persons"]);
+    let categories = calendar_choices(&catalog["categories"]);
+    let mut people = json!({"type":"array","items":string,"description":"Alle ausdrücklich zugeordneten Kalenderpersonen mit ihren Kalendernamen. Ohne genannte Person leere Liste."});
+    let mut category = optional.clone();
+    if !persons.is_empty() {
+        add_choices(&mut people["items"], &persons, false);
+    } else if catalog["persons"].is_array() {
+        people["maxItems"] = json!(0);
+    }
+    if catalog["categories"].is_array() {
+        add_choices(&mut category, &categories, true);
+    }
+    json!([
+        tool("read_calendar_day","Alle Termine an einem bestimmten lokalen Kalendertag lesen.",json!({"date":string,"dateReference":date_reference})),
+        tool("create_calendar_event","Einen gewünschten Termin im Familienkalender anlegen. Datum YYYY-MM-DD und Zeit HH:mm, bei ganztägig time=null. Bei „Zahnarzt für <Name>“ lautet der Titel „Zahnarzt“. Weise die genannte Person über personNames in der eindeutigen Schreibweise des Kalenders zu. Wähle eine genannte oder eindeutig passende vorhandene Kategorie (z. B. Gesundheit bei einem Arzttermin), sonst null. Bei unbekannter ausdrücklich genannter Kategorie oder nicht eindeutig zuordenbarer Person nachfragen.",json!({
+            "title":string,"date":string,"dateReference":date_reference,"time":optional,"endTime":optional,"allDay":{"type":"boolean"},
+            "endDate":{"type":["string","null"],"description":"Inklusives letztes lokales Datum eines einzelnen mehrtägigen Termins (YYYY-MM-DD), sonst null. Niemals das Ende der Serie."},
+            "recurrence":{"type":["object","null"],"description":"Für jeden Dienstag z. B. weekly, interval=1, date=erster tatsächlicher Dienstag. Für jeden zweiten Dienstag interval=2. Monatlich nur am festen Monatstag. Im Dezember bedeutet den ganzen genannten Monat einschließlich Monatsende. Kein Serienwunsch: null. Nicht unterstützte Regeln: nachfragen, niemals als einzelnen Termin speichern.",
+                "properties":{"freq":{"type":"string","enum":["weekly","monthly"]},"interval":{"type":"integer","minimum":1},"until":{"type":["string","null"],"description":"Inklusives letztes lokales Datum der Serie, YYYY-MM-DD. Nur bei unbefristeter Wiederholung null."}},
+                "additionalProperties":false,"required":["freq","interval","until"]},
+            "location":{"type":["string","null"],"description":"Nur ausdrücklich genannten Ort oder Adresse eintragen, andernfalls null."},
+            "personNames":people,
+            "category":category
+        })),
+        tool("play_music","Musik in Muso abspielen (play) oder Vorschläge suchen (suggest). „Spiele Jazz aus 2025“ → genre=Jazz, year=2025. „Was hast du unter NEU?“ → suggest, category=new. NEU bedeutet in den letzten 28 Tagen zur Bibliothek hinzugefügt (first_seen); Erscheinungsjahr nur bei ausdrücklicher Angabe. „Spiel etwas aus meinen Crates“ → play, category=crates, crateName=null. „Empfiehl etwas aus der Crate Nachtfahrt“ → suggest, category=crates, crateName=Nachtfahrt. Die Crate ist eine Sammlung, ihr Name ist kein Genre. Fehlende Filter null. Bei einer Auswahl das angebotene Album mit Künstler, Kategorie und Crate übernehmen. Nie eine Crate erfinden oder einen gewünschten Filter weglassen. Bei unklarer Crate mit music_crate fragen. Bei mehrdeutiger Jahreszahl wie 225 mit music_year fragen. Dekaden sind kein einzelnes Jahr.",json!({"mode":{"type":"string","enum":["play","suggest"]},"artist":optional,"genre":optional,"album":optional,"room":optional,"year":{"type":["integer","null"],"minimum":1,"maximum":9999},
+            "other":{"type":"boolean","description":"Bei „spiele ein anderes Ambient-Album“ mode=play und other=true. Bei „empfiehl ein anderes“ mode=suggest und other=true. Für eine konkrete Auswahl („das zweite“) false. Ein anderer Treffer behält den verlangten Musikfilter; das zuvor gespielte Album ist kein neuer Albumfilter."},
+            "category":{"type":["string","null"],"enum":["new","crates",null]},
+            "crateName":{"type":["string","null"],"description":"Nur bei category=crates der vom Nutzer genannte Crate-Name. Für alle Crates oder eine andere Kategorie null."}
+        })),
+        tool("clarify","Wähle den konkreten Grund für eine nötige Rückfrage. Ein eindeutiger Wunsch nach Musik oder Empfehlungen gehört direkt zu play_music. Fehlende optionale Musikfilter oder ein nicht genannter Raum sind kein Rückfragegrund.",json!({"reason":{"type":"string","enum":CLARIFICATIONS.iter().map(|(reason,_)|reason).collect::<Vec<_>>()}})),
+        tool("next_calendar_event","Den ersten künftig beginnenden Kalendertermin ab der jetzigen Ortszeit suchen, auch nach Mitternacht. Für Fragen wie „Was ist mein nächster Termin?“ ohne festgelegten Kalendertag.",json!({})),
+        tool("list_music_crates","Vorhandene Crate-Namen aus Muso abfragen. Für „Welche Crates habe ich?“ Keine Alben suchen und nichts abspielen.",json!({})),
+        calendar_change::tool()
+    ])
+}
+
+fn add_choices(schema: &mut Value, names: &[&str], nullable: bool) {
+    // Keep the combined strict schema within the provider's enum limits on large calendars.
+    // For longer lists the same names remain available as data and are validated before saving.
+    if names.len() > 450 || names.iter().map(|name| name.len()).sum::<usize>() > 7_000 {
+        schema["description"] = json!(format!("Kalendernamen: {}", json!(names)));
+        return;
+    }
+    let mut choices: Vec<Value> = names.iter().map(|name| json!(name)).collect();
+    if nullable {
+        choices.push(Value::Null);
+    }
+    schema["enum"] = Value::Array(choices);
+}
+
+fn calendar_choices(list: &Value) -> Vec<&str> {
+    // Only calendar display names belong in the model schema. Duplicate enum values are invalid.
+    let mut names: Vec<_> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+fn action(response: &Value) -> Result<Value> {
+    let mut calls = response["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["type"] == "function_call");
+    let call = calls.next().ok_or("Keine eindeutige Aktion erkannt.")?;
+    let name = required(call, "name")?;
+    if calls.next().is_some()
+        || !matches!(
+            name,
+            "read_calendar_day"
+                | "next_calendar_event"
+                | "create_calendar_event"
+                | "propose_calendar_change"
+                | "play_music"
+                | "list_music_crates"
+                | "clarify"
+        )
+    {
+        return Err("Keine eindeutige unterstützte Aktion erkannt.".into());
+    }
+    let args: Value = serde_json::from_str(required(call, "arguments")?)?;
+    if !args.is_object() {
+        return Err("Ungültige Werkzeugparameter.".into());
+    }
+    if name == "clarify" {
+        let question = CLARIFICATIONS
+            .iter()
+            .find(|(reason, _)| args["reason"].as_str() == Some(reason))
+            .map(|(_, question)| *question)
+            .unwrap_or("Was möchtest du tun?");
+        return Ok(json!({"name":name,"args":{"question":question}}));
+    }
+    Ok(json!({"name":name,"args":args}))
+}
+
+pub fn handle(
+    db: &Connection,
+    user: i64,
+    method: &str,
+    route: &str,
+    body: &Value,
+) -> Result<Value> {
+    if (method, route) == ("GET", "config") {
+        return connection::state(db, user);
+    }
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(45))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let vault = connection::SystemVault;
+    match (method, route) {
+        ("PUT", "config") => connection::configure(
+            db,
+            user,
+            &vault,
+            &client,
+            BASE,
+            body["key"].as_str().ok_or("Schlüssel fehlt.")?.trim(),
+        ),
+        ("POST", "check") => connection::check_saved(db, user, &vault, &client, BASE),
+        ("POST", "speak" | "command") => {
+            let id = credential_id(db, user)?
+                .ok_or("Hinterlege zuerst deinen OpenAI-Schlüssel in den Einstellungen.")?;
+            let key = connection::Vault::read(&vault, &id)?;
+            let result = if route == "speak" {
+                let text = body["text"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("Der Antworttext fehlt.")?;
+                connection::synthesize(&client, BASE, &key, text)
+            } else {
+                recognize(&client, BASE, &key, body)
+            }?;
+            let _ = connection::confirm_after_use(db, user, &id);
+            Ok(result)
+        }
+        _ => Err("Unbekannte Sprachfunktion.".into()),
+    }
+}
+
+fn transcribe(client: &Client, base: &str, key: &str, body: &Value) -> Result<String> {
+    let data = required(body, "audio")?;
+    if data.len() > 4_000_000 {
+        return Err("Die Sprachaufnahme ist zu lang.".into());
+    }
+    let (filename, mime) = match body["format"].as_str() {
+        Some("webm") => ("sprache.webm", "audio/webm"),
+        Some("mp4") => ("sprache.mp4", "audio/mp4"),
+        Some("ogg") => ("sprache.ogg", "audio/ogg"),
+        _ => return Err("Unbekanntes Audioformat.".into()),
+    };
+    let audio = multipart::Part::bytes(STANDARD.decode(data)?)
+        .file_name(filename)
+        .mime_str(mime)?;
+    let transcription = decoded(
+        client
+            .post(format!("{base}/audio/transcriptions"))
+            .bearer_auth(key)
+            .multipart(
+                multipart::Form::new()
+                    .text("model", "gpt-transcribe")
+                    .text("language", "de")
+                    .text("prompt", "Deutsche Sprachbefehle für Dashbo und die Musikbibliothek Muso. Begriffe aus Muso sind Crate, Crates und die Kategorie NEU.")
+                    .part("file", audio),
+            )
+            .send()?,
+    )?;
+    Ok(required(&transcription, "text")
+        .map_err(|_| "Keine Sprache erkannt.")?
+        .to_owned())
+}
+
+fn typed_answer(body: &Value) -> Result<Option<&str>> {
+    let Some(answer) = body.get("typedAnswer") else {
+        return Ok(None);
+    };
+    let answer = answer
+        .as_str()
+        .filter(|s| matches!(*s, "Ja" | "Nein"))
+        .ok_or("Ungültige Antwort auf die Rückfrage.")?;
+    let turns = body["context"]
+        .as_array()
+        .ok_or("Es gibt keine offene Rückfrage.")?;
+    let [.., user, assistant] = turns.as_slice() else {
+        return Err("Es gibt keine offene Rückfrage.".into());
+    };
+    if user["role"] != "user"
+        || !user["content"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        || assistant["role"] != "assistant"
+        || !assistant["content"].as_str().is_some_and(|s| {
+            let first = s.split_whitespace().next().unwrap_or("").to_lowercase();
+            s.trim_end().ends_with('?')
+                && !matches!(
+                    first.as_str(),
+                    "wann"
+                        | "welchen"
+                        | "welche"
+                        | "welcher"
+                        | "welches"
+                        | "welchem"
+                        | "wer"
+                        | "wen"
+                        | "wem"
+                        | "was"
+                        | "wie"
+                        | "wieso"
+                        | "warum"
+                        | "wo"
+                        | "wohin"
+                        | "in"
+                        | "auf"
+                        | "um"
+                        | "an"
+                        | "von"
+                )
+        })
+        || !body["calendarReply"].is_null()
+    {
+        return Err("Es gibt keine passende offene Rückfrage.".into());
+    }
+    Ok(Some(answer))
+}
+
+// A generic yes may resolve a date for an existing creation request. The answer
+// itself never authorizes a new appointment, a move, or a deletion.
+fn requested_creation(context: &Value) -> bool {
+    context
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|turn| turn["role"] == "user")
+        .filter_map(|turn| turn["content"].as_str())
+        .take(3)
+        .find_map(|s| {
+            let w = s
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let has = |words: &[&str]| w.iter().any(|w| words.contains(&w.as_str()));
+            if has(&[
+                "nicht",
+                "keinen",
+                "falls",
+                "warum",
+                "wie",
+                "wenn",
+                "verschieben",
+                "verschiebe",
+                "löschen",
+                "lösche",
+                "spiele",
+                "aufgabe",
+                "notiz",
+                "zeige",
+                "zeig",
+                "lies",
+                "welche",
+                "welcher",
+                "wann",
+            ]) {
+                return Some(false);
+            }
+            let create = (has(&["erstelle", "erstell", "erstellen"])
+                && has(&["termin", "kalendereintrag", "terminserie"]))
+                || (has(&["trage", "trag", "eintragen"])
+                    && has(&["ein", "kalender", "termin", "eintragen"]))
+                || (has(&["lege", "leg", "anlegen"])
+                    && has(&["termin", "kalendereintrag", "terminserie"]))
+                || (has(&["füge", "hinzufügen"])
+                    && has(&["termin", "kalendereintrag", "terminserie"]))
+                || (w.starts_with(&["ich".into(), "habe".into()]) && has(&["termin"]));
+            create.then_some(true)
+        })
+        .unwrap_or(false)
+}
+
+fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Value> {
+    let transcription;
+    let typed = typed_answer(body)?;
+    let transcript = match typed {
+        Some(answer) => answer,
+        None => {
+            transcription = transcribe(client, base, key, body)?;
+            &transcription
+        }
+    };
+    let now = chrono::Local::now();
+    let today = now.date_naive();
+    let selected = dates::selected(body);
+    if matches!(body["calendarReply"].as_str(), Some("confirm" | "choose")) {
+        return Ok(
+            json!({"transcript":transcript,"action":{"name":"calendar_prompt_reply","args":{"answer":transcript}}}),
+        );
+    }
+    let change = calendar_change::request(transcript, &body["context"]);
+    if let Some(action) = change.as_ref().and_then(|c| c.direct(today, selected)) {
+        return Ok(json!({"transcript":transcript,"action":action}));
+    }
+    if let Some(action) = (typed.is_none() && change.is_none())
+        .then(|| music_intent::followup(transcript, &body["musicContext"]))
+        .flatten()
+    {
+        return Ok(json!({"transcript":transcript,"action":action}));
+    }
+    if let Some(action) = music_collections::list_request(transcript)
+        .or_else(|| dates::next_event(transcript))
+        .or_else(|| dates::day_overview(transcript, today, selected))
+    {
+        return Ok(json!({"transcript":transcript,"action":action}));
+    }
+    let calendar_context = dates::context(today, selected);
+    let instructions = format!("Du steuerst Dashbo auf Deutsch. {calendar_context} Lokale Uhrzeit: {}. Wähle genau ein Werkzeug. Lege Termine auf Auftrag oder bei eindeutiger Termindiktierung an (z. B. „ich habe jeden Dienstag im Dezember einen Termin, Tennis, immer Dienstag 18 Uhr“). Eine Frage wie „habe ich ...?“ ist keine Anlage. Übernimm ausdrücklich genannte Wiederholungen und Zeiträume vollständig. Urlaub vom 14. bis 20. ist ein ganztägiger, zusammenhängender Termin; bei fehlendem Monat frage mit month. Bei Antworten auf Rückfragen den ursprünglichen Auftrag einschließlich Personen/Kategorie vollständig übernehmen. Bei unklarer Serie recurrence, bei nicht darstellbaren Regeln unsupported_recurrence. Bei fehlendem Titel, Tag, Zeit (außer bei Ganztagsterminen wie Urlaub) oder Mehrdeutigkeit frage kurz nach. Fragen nach Vorschlägen für Musik gehören zu play_music mit mode=suggest. Nutze ausschließlich die genannten Filter. Die Bibliothek entscheidet über Treffer. Nenne nie selbst Musikvorschläge oder Erfolge. Bei mehreren Aufträgen nur fragen, welcher zuerst dran ist.",now.format("%H:%M %:z"));
+    let mut input = Vec::new();
+    if let Some(context) = body["context"].as_array() {
+        for item in context.iter().take(6) {
+            if matches!(item["role"].as_str(), Some("user" | "assistant")) {
+                let content = required(item, "content")?
+                    .chars()
+                    .take(600)
+                    .collect::<String>();
+                input.push(json!({"role":item["role"],"content":content}));
+            }
+        }
+    }
+    input.push(json!({"role":"user","content":transcript}));
+    let payload = json!({
+        "model": "gpt-5.4-mini", "store": false, "instructions": instructions,
+        "input": input, "tools": if change.is_some() {
+            json!([calendar_change::tool(), tool("clarify","Bei fehlendem Titel, unklarem Ursprungsdatum oder unklarem Verschiebeziel nachfragen.",json!({"reason":{"type":"string","enum":["change_title","change_source","change_target","multiple"]}}))])
+        } else {tools(&body["catalog"])}, "tool_choice": "required",
+        "parallel_tool_calls": false, "max_output_tokens": 400
+    });
+    let response = decoded(
+        client
+            .post(format!("{base}/responses"))
+            .bearer_auth(key)
+            .json(&payload)
+            .send()?,
+    )?;
+    let mut selected_action = action(&response)?;
+    let response_word = transcript
+        .trim_matches(|c: char| !c.is_alphabetic())
+        .to_lowercase();
+    if matches!(
+        response_word.as_str(),
+        "ja" | "nein" | "ja bitte" | "nein danke"
+    ) && selected_action["name"] == "create_calendar_event"
+        && (!response_word.starts_with("ja") || !requested_creation(&body["context"]))
+    {
+        return Ok(
+            json!({"transcript":transcript,"action":{"name":"clarify","args":{"question":"Was möchtest du im Kalender tun?"}}}),
+        );
+    }
+    if change.is_some() || selected_action["name"] == "propose_calendar_change" {
+        let proposal = calendar_change::ground(change.as_ref(), selected_action, today, selected);
+        return Ok(json!({"transcript":transcript,"action":proposal}));
+    }
+    music_intent::ground(&mut selected_action, transcript);
+    music_collections::ground(&mut selected_action, transcript, &body["context"]);
+    music_year::ground(&mut selected_action, transcript, &body["context"]);
+    let confirmed_reference =
+        if response_word == "ja" && selected_action["name"] == "create_calendar_event" {
+            body["context"]
+                .as_array()
+                .and_then(|turns| turns.last())
+                .filter(|last| last["role"] == "assistant")
+                .and_then(|last| last["content"].as_str())
+        } else {
+            None
+        };
+    dates::ground(
+        &mut selected_action,
+        confirmed_reference.unwrap_or(transcript),
+        today,
+        selected,
+    );
+    calendar_plan::ground(
+        &mut selected_action,
+        transcript,
+        &body["context"],
+        today,
+        selected,
+    );
+    Ok(json!({"transcript":transcript,"action":selected_action}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recording_and_clarification_use_the_expected_api_contract() {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+        };
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let service = std::thread::spawn(move || {
+            for step in 0..12 {
+                let (mut socket, _) = server.accept().unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut headers).unwrap() > 0);
+                }
+                assert!(headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture"));
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(str::to_owned)
+                    })
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let reply = if step>=10 {
+                    // A UI answer to a generic question goes straight to the tool selector without audio.
+                    assert!(headers.starts_with("POST /responses "));
+                    let payload:Value=serde_json::from_slice(&body).unwrap();
+                    assert_eq!(payload["input"][2]["content"],"Ja");
+                    let args=json!({"title":"Lesestunde","date":"2001-01-01","dateReference":"diesen Freitag","time":"16:00","endTime":null,"allDay":false,"recurrence":null,"endDate":null,"location":null,"personNames":[],"category":null});
+                    json!({"output":[{"type":"function_call","name":"create_calendar_event","arguments":args.to_string()}]})
+                }else if step >= 3 {
+                    // The loopback server accepts transcription only for these independent and follow-up turns.
+                    assert!(headers.starts_with("POST /audio/transcriptions "));
+                    json!({"text":match step {
+                        3 => "Spiele ein anderes Ambient-Album.",
+                        4 => "Ein anderes bitte.",
+                        5 => "Spiele ein Ambient-Album ab.",
+                        6 => "Spiel ein Ambientalbum ab.",
+                        7 => "Lösche die Lesestunde morgen.",
+                        8 => "Ja",
+                        _ => "Das zweite bitte"
+                    }})
+                } else if step == 2 {
+                    assert!(headers.starts_with("POST /audio/transcriptions "));
+                    json!({"text":"Kannst du mir meinen Termin für Freitag, ob ich für Freitag Termin habe."})
+                } else if step == 0 {
+                    assert!(headers.starts_with("POST /audio/transcriptions "));
+                    let form = String::from_utf8(body).unwrap();
+                    assert!(form.contains("gpt-transcribe") && form.contains("sprache.webm") && form.contains("fixture-audio"));
+                    json!({"text":"Spiele ein anderes Ambient-Album in der Küche"})
+                } else {
+                    assert!(headers.starts_with("POST /responses "));
+                    let payload: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(payload["store"],false);
+                    assert_eq!(payload["input"][1]["content"],"Spiele ein anderes Ambient-Album in der Küche");
+                    assert_eq!(payload["tools"].as_array().unwrap().len(),7);
+                    assert_eq!(payload["tools"][5]["name"],"list_music_crates");
+                    assert_eq!(payload["tools"][5]["parameters"]["required"],json!([]));
+                    assert_eq!(payload["tools"][6]["name"],"propose_calendar_change");
+                    assert!(payload["tools"][6]["parameters"]["properties"].get("id").is_none());
+                    let music = &payload["tools"][2]["parameters"]["properties"];
+                    assert_eq!(music["mode"]["enum"],json!(["play","suggest"]));
+                    assert_eq!(music["other"]["type"],"boolean");
+                    assert_eq!(music["year"]["type"],json!(["integer","null"]));
+                    assert_eq!(music["category"]["enum"],json!(["new","crates",null]));
+                    assert_eq!(music["crateName"]["type"],json!(["string","null"]));
+                    assert_eq!(payload["tools"][4]["name"],"next_calendar_event");
+                    for key in ["artist","genre","album","room"] { assert_eq!(music[key]["type"],json!(["string","null"])); }
+                    assert!(payload["instructions"].as_str().unwrap().contains("Ausgewählter Tag: 2026-12-11"));
+                    let schema = &payload["tools"][1]["parameters"]["properties"];
+                    assert_eq!(schema["endDate"]["type"],json!(["string","null"]));
+                    assert_eq!(schema["recurrence"]["required"],json!(["freq","interval","until"]));
+                    assert_eq!(schema["recurrence"]["additionalProperties"],false);
+                    assert_eq!(schema["recurrence"]["properties"]["freq"]["enum"],json!(["weekly","monthly"]));
+                    assert_eq!(schema["personNames"]["items"]["enum"], json!(["Merle", "Nico"]));
+                    assert_eq!(schema["category"]["enum"], json!(["Gesundheit", null]));
+                    assert_eq!(schema["location"]["type"], json!(["string", "null"]));
+                    json!({"output":[{"type":"function_call","name":"play_music","arguments":r#"{"mode":"suggest","other":false,"artist":null,"genre":"Ambient","album":null,"room":"Küche"}"#}]})
+                }.to_string();
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",reply.len(),reply).unwrap();
+            }
+        });
+        let body = json!({"audio":STANDARD.encode("fixture-audio"),"format":"webm","context":[{"role":"assistant","content":"Welchen Künstler?"}],
+            "selectedDate":"2026-12-11","catalog":{"persons":["Nico","Merle","Nico"],"categories":["Gesundheit"]}});
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let res = recognize(&client, &base, "fixture", &body).unwrap();
+        assert_eq!(res["action"]["args"]["mode"], "play");
+        assert_eq!(res["action"]["args"]["other"], true);
+        assert_eq!(res["action"]["args"]["room"], "Küche");
+        let agenda = recognize(&client, &base, "fixture", &body).unwrap();
+        assert_eq!(agenda["action"]["name"], "read_calendar_day");
+        use chrono::Datelike;
+        let date = chrono::NaiveDate::parse_from_str(
+            agenda["action"]["args"]["date"].as_str().unwrap(),
+            "%Y-%m-%d",
+        )
+        .unwrap();
+        assert_eq!(date.weekday(), chrono::Weekday::Fri);
+        let direct = recognize(&client, &base, "fixture", &body).unwrap();
+        assert_eq!(direct["action"]["args"]["genre"], "Ambient");
+        let mut follow = body.clone();
+        follow["musicContext"] = json!({"played":true});
+        let other = recognize(&client, &base, "fixture", &follow).unwrap();
+        assert_eq!(other["action"]["args"]["other"], true);
+        follow["context"] = json!([{"role":"user","content":"Spiel das zweite Album in der Küche."},
+            {"role":"assistant","content":"Jetzt läuft Ambient 1 von Brian Eno."}]);
+        follow["musicContext"] = json!({"played":true,"offers":true,"offerCount":2});
+        for _ in 0..2 {
+            let fresh = recognize(&client, &base, "fixture", &follow).unwrap();
+            assert_eq!(
+                fresh["action"],
+                json!({"name":"play_music","args":{"mode":"play","genre":"Ambient",
+                "other":false,"artist":null,"album":null,"year":null,"room":null,"category":null,"crateName":null}})
+            );
+        }
+        let suggested = recognize(&client, &base, "fixture", &body).unwrap();
+        assert_eq!(suggested["action"]["name"], "propose_calendar_change");
+        assert_eq!(suggested["action"]["args"]["title"], "Lesestunde");
+        for (state, expected) in [("confirm", "Ja"), ("choose", "Das zweite bitte")] {
+            follow["calendarReply"] = json!(state);
+            let reply = recognize(&client, &base, "fixture", &follow).unwrap();
+            assert_eq!(
+                reply["action"],
+                json!({"name":"calendar_prompt_reply","args":{"answer":expected}})
+            );
+        }
+        let typed = json!({"typedAnswer":"Ja","context":[{"role":"user","content":"Mein Termin am Freitag"},{"role":"assistant","content":"Meinst du diesen Freitag?"}]});
+        assert_eq!(
+            recognize(&client, &base, "fixture", &typed).unwrap()["action"]["name"],
+            "clarify"
+        );
+        let mut explicit = typed.clone();
+        explicit["context"][0]["content"] =
+            json!("Bitte lege einen Termin für die Lesestunde um 16 Uhr an.");
+        let create = recognize(&client, &base, "fixture", &explicit).unwrap();
+        assert_eq!(create["action"]["name"], "create_calendar_event");
+        assert_ne!(create["action"]["args"]["date"], "2001-01-01");
+        assert!(typed_answer(&json!({"typedAnswer":"Ja","context":[{"role":"user","content":"Lesestunde"},{"role":"assistant","content":"Welchen Tag meinst du?"}]})).is_err());
+        assert!(typed_answer(&json!({"typedAnswer":"Ja"})).is_err());
+        assert!(
+            typed_answer(&json!({"typedAnswer":"Lösche alles","context":typed["context"]}))
+                .is_err()
+        );
+        assert!(typed_answer(
+            &json!({"typedAnswer":"Ja","context":typed["context"],"calendarReply":"confirm"})
+        )
+        .is_err());
+        service.join().unwrap();
+    }
+    #[test]
+    fn only_a_single_supported_tool_call_can_leave_the_bridge() {
+        let call = json!({"type":"function_call","name":"read_calendar_day","arguments":"{\"date\":\"2026-12-01\"}"});
+        assert_eq!(
+            action(&json!({"output":[{"type":"reasoning"},call]})).unwrap()["args"]["date"],
+            "2026-12-01"
+        );
+        assert!(action(&json!({"output":[call,call]})).is_err());
+        assert!(action(
+            &json!({"output":[{"type":"function_call","name":"delete_event","arguments":"{}"}]})
+        )
+        .is_err());
+        assert!(action(&json!({"output":[]})).is_err());
+    }
+
+    #[test]
+    fn clarification_can_display_only_a_short_locally_defined_question() {
+        let schema = &tools(&Value::Null)[3]["parameters"];
+        assert_eq!(schema["required"], json!(["reason"]));
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema["properties"].get("question").is_none());
+        for (reason, expected) in [
+            ("room", "In welchem Raum möchtest du Musik hören?"),
+            ("date", "Welchen Tag meinst du?"),
+            ("fabricated-album", "Was möchtest du tun?"),
+        ] {
+            let args = json!({"reason":reason,"question":"Höre das erfundene Album. Hier sind zehn Empfehlungen …"});
+            let response = json!({"output":[{"type":"function_call","name":"clarify","arguments":args.to_string()}]});
+            assert_eq!(
+                action(&response).unwrap(),
+                json!({"name":"clarify","args":{"question":expected}})
+            );
+        }
+        let legacy = json!({"question":"Frei erfundene Empfehlung"});
+        let response = json!({"output":[{"type":"function_call","name":"clarify","arguments":legacy.to_string()}]});
+        assert_eq!(
+            action(&response).unwrap()["args"]["question"],
+            "Was möchtest du tun?"
+        );
+    }
+}

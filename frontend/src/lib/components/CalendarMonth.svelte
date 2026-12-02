@@ -8,6 +8,7 @@
     allDay: boolean;
     startTime?: string; // HH:MM (local)
     endTime?: string; // HH:MM (local)
+    webCalendarId?: number;
     tag?: import('$lib/api').EventDto['tag'];
     person?: import('$lib/api').EventDto['person'];
     persons?: import('$lib/api').EventDto['persons'];
@@ -28,6 +29,7 @@
     allDay: boolean;
     startTime?: string; // HH:MM (local)
     endTime?: string; // HH:MM (local)
+    webCalendarId?: number;
     tag?: import('$lib/api').EventDto['tag'];
     person?: import('$lib/api').EventDto['person'];
     persons?: import('$lib/api').EventDto['persons'];
@@ -429,8 +431,8 @@
                 type="button"
                 class={`relative h-full min-h-[48px] lg:min-h-[60px] rounded-xl lg:rounded-2xl text-left px-2 lg:px-3 pt-1.5 lg:pt-2 pb-1 lg:pb-1.5 transition flex flex-col justify-start overflow-hidden
                   ${inMonth ? 'text-white' : 'text-white/35'}
-                  ${isSelected ? 'bg-white/15' : 'bg-white/0 hover:bg-white/10 active:bg-white/15'}
-                  ${isToday ? 'ring-2 ring-inset ring-white/30' : ''}
+                  ${isSelected ? 'dashbo-selected-day' : 'bg-white/0 hover:bg-white/10 active:bg-white/15'}
+                  ${isToday ? 'dashbo-today-ring' : ''}
                   active:scale-95
                 `}
                 on:click={() => onSelect(new Date(d))}

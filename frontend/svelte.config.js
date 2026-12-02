@@ -4,7 +4,7 @@ import adapter from '@sveltejs/adapter-static';
 const config = {
   kit: {
     adapter: adapter({
-      fallback: '200.html'
+      fallback: process.env.DASHBO_DESKTOP === '1' ? 'index.html' : '200.html'
     })
   }
 };

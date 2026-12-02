@@ -1,0 +1,1010 @@
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index 38651c25b158c3be35cb03e14e3e7e19330342a4..52b0ffa9fd6a2294682ff63a89d973f1b22cba7d 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -2752,7 +2752,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+ 
+ [[package]]
+ name = "muso"
+-version = "0.1.54"
++version = "0.1.62"
+ dependencies = [
+  "audio2mp3-core",
+  "axum",
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 8a68480252060833df47672bf5ddd6b0b6a63845..73c98ddf918d62fe7bed552abb4f3034bcf8d9d5 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "muso"
+-version = "0.1.54"
++version = "0.1.62"
+ description = "Muso – a minimalist digital record crate"
+ edition = "2021"
+ license = "MIT"
+diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
+index 0d7887580f5e0c42532401ce1dd55a7f2ed16d8d..15f1faf885d3fb71ea13627f92ccf5c3874ce2c0 100644
+--- a/src-tauri/capabilities/default.json
++++ b/src-tauri/capabilities/default.json
+@@ -3,5 +3,5 @@
+   "identifier": "default",
+   "description": "Muso main window",
+   "windows": ["main"],
+-  "permissions": ["core:default", "core:window:allow-set-fullscreen", "core:window:allow-is-fullscreen", "updater:allow-check", "updater:allow-download-and-install"]
++  "permissions": ["core:default", "core:window:allow-set-fullscreen", "core:window:allow-is-fullscreen"]
+ }
+diff --git a/src-tauri/src/audio.rs b/src-tauri/src/audio.rs
+index 9cd38f186c8a4ea8c8bbb0f4234723d74ca930ec..09a00d2c6b885dc240de995c4429208f6f07aac4 100644
+--- a/src-tauri/src/audio.rs
++++ b/src-tauri/src/audio.rs
+@@ -11,7 +11,7 @@ mod output;
+ pub(crate) use output::AudioBus;
+ pub use vinyl::Lead;
+ pub enum Cmd {
+-    Play { path: String, duration: Option<Duration>, id: u64, lead: Option<Lead>, after: Option<u64>, last_track: bool, runout_seconds: u32, change: bool },
++    Play { path: String, duration: Option<Duration>, id: u64, lead: Option<Lead>, after: Option<u64>, last_track: bool, runout_seconds: u32, change: bool, confirmed: Option<tokio::sync::oneshot::Sender<crate::R<()>>> },
+     Runout(u64, u32, bool),
+     VinylVolume(u8),
+     Timeline(bool),
+@@ -60,6 +60,10 @@ fn open_music(path: &str) -> crate::R<Decoder<BufReader<File>>> {
+     Decoder::new(BufReader::new(File::open(path).map_err(crate::err)?)).map_err(crate::err)
+ }
+ 
++pub(crate) fn check_track(path: &str) -> crate::R<()> {
++    open_music(path).map(drop)
++}
++
+ #[tauri::command]
+ pub async fn track_waveform(path: String) -> crate::R<Vec<u8>> {
+     tauri::async_runtime::spawn_blocking(move || {
+@@ -140,11 +144,13 @@ impl Player {
+                 loop {
+                     let metering = spectrum_on.load(Ordering::Relaxed);
+                     match rx.recv_timeout(Duration::from_millis(if metering || change_armed.load(Ordering::Relaxed) { 40 } else { 250 })) {
+-                        Ok(Cmd::Play { path, duration, id: playback_id, lead, after, last_track, runout_seconds, change }) => {
++                        Ok(Cmd::Play { path, duration, id: playback_id, lead, after, last_track, runout_seconds, change, confirmed }) => {
+                             media = None;
+                             if let Err(e) = &local {
+                                 if playback_bus.local() {
+-                                    let _ = app.emit("playback-error", (Some(playback_id), format!("No local audio device: {e}")));
++                                    let error = format!("No local audio device: {e}");
++                                    if let Some(reply) = confirmed { let _ = reply.send(Err(error)); }
++                                    else { let _ = app.emit("playback-error", (Some(playback_id), error)); }
+                                     continue;
+                                 }
+                             }
+@@ -189,10 +195,12 @@ impl Player {
+                                     }
+                                     sink = Some(s);
+                                     cover_intro = Some(playback_id);
++                                    if let Some(reply) = confirmed { let _ = reply.send(Ok(())); }
+                                     let _ = app.emit("track-started", playback_id);
+                                 }
+                                 Err(e) => {
+-                                    let _ = app.emit("playback-error", (Some(playback_id), e));
++                                    if let Some(reply) = confirmed { let _ = reply.send(Err(e)); }
++                                    else { let _ = app.emit("playback-error", (Some(playback_id), e)); }
+                                 }
+                             }
+                         }
+diff --git a/src-tauri/src/desktop_control.rs b/src-tauri/src/desktop_control.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2fbc7f797
+--- /dev/null
++++ b/src-tauri/src/desktop_control.rs
+@@ -0,0 +1,184 @@
++//! One local request per connection. Only the main window owns the album queue.
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++use std::{io, path::Path, sync::{atomic::{AtomicBool, Ordering}, Mutex}, time::Duration};
++use tauri::{AppHandle, Emitter, Manager, State};
++use tokio::{
++    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
++    sync::oneshot,
++    time::timeout,
++};
++use uuid::Uuid;
++
++const REPLY_TIMEOUT: Duration = Duration::from_secs(16);
++const MAX_REQUEST: u64 = 32 * 1024;
++
++#[derive(Default)]
++pub(crate) struct Pending {
++    reply: Mutex<Option<(String, oneshot::Sender<Result<Value, String>>)>>,
++    listening: AtomicBool,
++}
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++enum Action { Status, Open, Play, Pause, Previous, Next, Volume, SetVolume, Cover, Outputs, SelectOutput, PlayArtist, PlayMusic, FindMusic,
++    FindCollectionMusic, PlayCollectionMusic, FindOtherMusic, PlayOtherMusic, PlayMusicById, ListCrates }
++
++#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
++#[serde(rename_all = "lowercase")]
++enum MusicCategory { New, Crates }
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub(crate) struct MusicQuery {
++    artist: Option<String>,
++    genre: Option<String>,
++    room: Option<String>,
++    album: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    year: Option<u16>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    category: Option<MusicCategory>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    crate_name: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    album_id: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    exclude_album_ids: Option<Vec<String>>,
++}
++
++impl MusicQuery {
++    fn valid(&self, action: &Action) -> bool {
++        let scoped = matches!(action, Action::FindCollectionMusic | Action::PlayCollectionMusic);
++        let other = matches!(action, Action::FindOtherMusic | Action::PlayOtherMusic);
++        let by_id = matches!(action, Action::PlayMusicById);
++        let valid_id = |id: &str| !id.is_empty() && id.trim() == id && id.len() <= 160 && !id.chars().any(char::is_control);
++        (other || by_id || scoped == self.category.is_some())
++            && (!by_id || self.album_id.is_some())
++            && self.album_id.as_deref().is_none_or(valid_id)
++            && self.exclude_album_ids.as_ref().is_none_or(|ids| other && ids.len() <= 128 && ids.iter().all(|id| valid_id(id)))
++            && (self.crate_name.is_none() || self.category == Some(MusicCategory::Crates))
++            && (!matches!(action, Action::PlayArtist) || self.artist.is_some())
++            && self.year.is_none_or(|year| (1..=9999).contains(&year))
++            && (other || scoped || matches!(action, Action::FindMusic) || self.album_id.is_some() || self.artist.is_some() || self.genre.is_some() || self.album.is_some() || self.year.is_some())
++            && [&self.artist, &self.genre, &self.album, &self.room, &self.crate_name].into_iter().flatten().all(|text| {
++                !text.trim().is_empty() && text.chars().count() <= 160 && !text.chars().any(char::is_control)
++            })
++    }
++}
++
++#[derive(Clone, Deserialize, Serialize)]
++struct Request {
++    version: u8,
++    action: Action,
++    value: Option<i64>,
++    query: Option<MusicQuery>,
++}
++
++#[tauri::command]
++pub(crate) fn desktop_control_reply(
++    window: tauri::WebviewWindow, state: State<'_, Pending>, id: String,
++    result: Option<Value>, error: Option<String>,
++) {
++    if window.label() != "main" { return; }
++    let mut slot = state.reply.lock().unwrap();
++    if slot.as_ref().is_some_and(|(key, _)| *key == id) {
++        let (_, sender) = slot.take().unwrap();
++        let _ = sender.send(match error {
++            Some(msg) => Err(msg),
++            None => Ok(result.unwrap_or(Value::Null)),
++        });
++    }
++}
++
++#[tauri::command]
++pub(crate) fn desktop_control_ready(window: tauri::WebviewWindow, app: AppHandle, state: State<'_, Pending>) -> Result<(), String> {
++    if window.label() != "main" { return Err("Main window required".into()); }
++    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
++    if state.listening.swap(true, Ordering::SeqCst) { return Ok(()); }
++    tauri::async_runtime::spawn(async move {
++        if let Err(e) = listen(app.clone(), &dir).await {
++            eprintln!("Muso desktop control: {e}");
++            app.state::<Pending>().listening.store(false, Ordering::SeqCst);
++        }
++    });
++    Ok(())
++}
++
++async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
++    if request.version != 1 { return Err("Unsupported Muso control version".into()); }
++    if matches!(request.action, Action::SetVolume) && !matches!(request.value, Some(0..=100)) {
++        return Err("Volume must be between 0 and 100".into());
++    }
++    if matches!(request.action, Action::ListCrates) && request.query.is_some() {
++        return Err("Beim Auflisten der Crates ist keine Suchanfrage erlaubt.".into());
++    }
++    let deadline = if matches!(request.action, Action::PlayArtist | Action::PlayMusic | Action::FindMusic | Action::PlayCollectionMusic | Action::FindCollectionMusic | Action::PlayOtherMusic | Action::FindOtherMusic | Action::PlayMusicById) {
++        if !request.query.as_ref().is_some_and(|q| q.valid(&request.action)) { return Err("Ungültige Muso-Suchanfrage.".into()); }
++        Duration::from_secs(55)
++    } else { REPLY_TIMEOUT };
++    if matches!(request.action, Action::Open) {
++        let window = app.get_webview_window("main").ok_or("Muso window is unavailable")?;
++        window.unminimize().and_then(|_| window.show()).and_then(|_| window.set_focus())
++            .map_err(|e| e.to_string())?;
++    }
++    let id = Uuid::new_v4().simple().to_string();
++    let (sender, receiver) = oneshot::channel();
++    let state = app.state::<Pending>();
++    *state.reply.lock().unwrap() = Some((id.clone(), sender));
++    let message = json!({"id": id, "action": request.action, "value": request.value, "query": request.query});
++    let result = match app.emit_to("main", "desktop-control", message) {
++        Err(e) => Err(e.to_string()),
++        Ok(_) => match timeout(deadline, receiver).await {
++            Ok(Ok(reply)) => reply,
++            _ => Err("Muso did not confirm the command in time".into()),
++        },
++    };
++    state.reply.lock().unwrap().take();
++    result
++}
++
++async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, app: &AppHandle) -> io::Result<()> {
++    let mut line = Vec::new();
++    let mut reader = BufReader::new(&mut *stream).take(MAX_REQUEST);
++    timeout(Duration::from_secs(2), reader.read_until(b'\n', &mut line)).await??;
++    let result = match serde_json::from_slice::<Request>(&line) {
++        Ok(request) if line.last() == Some(&b'\n') => dispatch(app, request).await,
++        _ => Err("Invalid Muso control request".into()),
++    };
++    let envelope = match result {
++        Ok(data) => json!({"version":1,"data":data}),
++        Err(error) => json!({"version":1,"error":error}),
++    };
++    let mut reply = serde_json::to_vec(&envelope)?;
++    reply.push(b'\n');
++    timeout(Duration::from_secs(3), stream.write_all(&reply)).await??;
++    let _ = timeout(Duration::from_secs(2), stream.read_u8()).await;
++    Ok(())
++}
++
++async fn advertise(dir: &Path, id: &str) -> io::Result<()> {
++    use std::io::Write;
++    let mut file = tempfile::NamedTempFile::new_in(dir)?;
++    file.write_all(id.as_bytes())?;
++    file.persist(dir.join("desktop-control-v1")).map(|_| ()).map_err(|error| error.error)
++}
++
++#[cfg(unix)]
++async fn listen(app: AppHandle, dir: &Path) -> io::Result<()> {
++    use std::os::unix::fs::PermissionsExt;
++    use tokio::net::UnixListener;
++    let id = Uuid::new_v4().simple().to_string();
++    // A private temporary directory also keeps the socket path below sockaddr_un's limit.
++    let runtime = std::env::temp_dir().join(format!("muso-v1-{id}"));
++    use std::os::unix::fs::DirBuilderExt;
++    std::fs::DirBuilder::new().mode(0o700).create(&runtime)?;
++    let path = runtime.join("socket");
++    let listener = UnixListener::bind(&path)?;
++    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
++    advertise(dir, &id).await?;
++    loop {
++        let (mut stream, _) = listener.accept().await?;
++        let _ = serve(&mut stream, &app).await;
++    }
++}
+diff --git a/src-tauri/src/heos.rs b/src-tauri/src/heos.rs
+index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e38180db1d12 100644
+--- a/src-tauri/src/heos.rs
++++ b/src-tauri/src/heos.rs
+@@ -21,6 +21,7 @@ pub(crate) struct Heos(Mutex<Controller>, AtomicBool);
+ struct Controller {
+     host: Option<Ipv4Addr>,
+     session: Option<stream::Session>,
++    stop_on_disconnect: bool,
+ }
+ #[derive(Serialize)]
+ pub(crate) struct Rooms {
+@@ -29,7 +30,25 @@ pub(crate) struct Rooms {
+     groups: Vec<Group>,
+     output: Option<i64>,
+ }
++#[derive(serde::Deserialize)]
++pub(crate) struct RequestedOutput {
++    pid: Option<i64>,
++    name: String,
++    select: bool,
++}
++
+ impl Controller {
++    fn disconnected(&mut self, app: &AppHandle, reason: String) {
++        if self.stop_on_disconnect {
++            app.state::<crate::AppState>().player.send(crate::audio::Cmd::Stop);
++            app.state::<Heos>().ended();
++            let _ = app.emit("requested-output-lost", ());
++        }
++        self.stop_on_disconnect = false;
++        self.session = None;
++        let _ = app.emit("heos-disconnected", reason);
++    }
++
+     fn rooms(&self, players: Vec<Room>, groups: Vec<Group>) -> Rooms {
+         Rooms {
+             host: self.host,
+@@ -109,8 +128,7 @@ async fn route(
+             };
+             if missed >= 5 {
+                 let error = s.connection_error("The speaker stopped reading the audio stream.");
+-                ctl.session = None;
+-                let _ = handle.emit("heos-disconnected", error);
++                ctl.disconnected(&handle, error);
+                 break;
+             }
+         }
+@@ -168,6 +186,35 @@ async fn set_transport(
+ }
+ 
+ impl Heos {
++    pub async fn play_requested(&self, app: &AppHandle, target: RequestedOutput,
++        command: crate::audio::Cmd, receipt: tokio::sync::oneshot::Receiver<crate::R<()>>) -> crate::R<()> {
++        // Hold the route until both the HEOS stream and the audio thread confirm.
++        let mut ctl = self.0.lock().await;
++        let active = ctl.session.as_ref().map(|session| session.pid);
++        if (!target.select || target.pid.is_none()) && target.pid != active {
++            return Err("Die Muso-Ausgabe wurde zwischenzeitlich geändert.".into());
++        }
++        if let Some(pid) = target.pid {
++            let mut client = ctl.client().await?;
++            let (players, groups) = client.rooms().await?;
++            let named = groups.iter().filter(|g| g.name == target.name).map(Group::leader)
++                .chain(players.iter().filter(|p| p.name == target.name && !groups.iter()
++                    .any(|g| g.players.iter().any(|member| member.pid == p.pid))).map(|p| p.pid))
++                .collect::<Vec<_>>();
++            if named.as_slice() != [pid] { return Err("Der HEOS-Raum ist nicht mehr eindeutig verfügbar.".into()); }
++            if active != Some(pid) { route(app, &mut ctl, &mut client, pid).await?; }
++            let session = ctl.session.as_mut().ok_or("HEOS-Ausgabe ist nicht aktiv.")?;
++            if !session.listening() || session.transport != Transport::Playing {
++                set_transport(&mut client, session, true).await?;
++            }
++        }
++        app.state::<crate::AppState>().player.send(command);
++        receipt.await.map_err(crate::err)??;
++        self.1.store(true, Ordering::Release);
++        ctl.stop_on_disconnect = target.pid.is_some();
++        Ok(())
++    }
++
+     pub fn ended(&self) {
+         self.1.store(false, Ordering::Release);
+     }
+@@ -191,8 +238,7 @@ impl Heos {
+         .await;
+         if let Err(error) = result {
+             if play {
+-                ctl.session = None;
+-                let _ = app.emit("heos-disconnected", error);
++                ctl.disconnected(app, error);
+             } else {
+                 let _ = app.emit("heos-control-error", error);
+             }
+@@ -208,6 +254,7 @@ pub(crate) async fn heos_output(
+ ) -> Result<(), String> {
+     let mut ctl = state.0.lock().await;
+     let Some(pid) = pid else {
++        ctl.stop_on_disconnect = false;
+         ctl.session = None;
+         return Ok(());
+     };
+@@ -227,7 +274,9 @@ pub(crate) async fn heos_output(
+     {
+         return Ok(());
+     }
+-    route(&app, &mut ctl, &mut client, leader).await
++    route(&app, &mut ctl, &mut client, leader).await?;
++    ctl.stop_on_disconnect = false;
++    Ok(())
+ }
+ 
+ fn membership(groups: &[Group], leader: i64) -> Vec<i64> {
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..814452a616638b19162876a3bc5d7028c2e0ca39 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -5,6 +5,7 @@ mod archive;
+ mod shared_atmos;
+ mod audio;
+ mod covers;
++mod desktop_control;
+ mod mp3_tags;
+ mod crates;
+ mod db;
+@@ -292,14 +293,28 @@ async fn transfer_library_art(app: AppHandle, importing: bool) -> R<Option<archi
+ }
+ 
+ #[tauri::command]
+-fn get_tracks(state: State<'_, AppState>, album_id: String) -> R<Vec<db::Track>> {
+-    db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)
+-}
+-
+-#[tauri::command]
+-async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>) -> R<()> {
+-    state.player.send(audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
+-        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false) });
++async fn get_tracks(state: State<'_, AppState>, album_id: String, playable_start: Option<bool>) -> R<Vec<db::Track>> {
++    let tracks = db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)?;
++    if playable_start != Some(true) { return Ok(tracks); }
++    tauri::async_runtime::spawn_blocking(move || {
++        tracks.into_iter().skip_while(|track| audio::check_track(&track.path).is_err()).collect()
++    }).await.map_err(err)
++}
++
++#[tauri::command]
++async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>, requested_output: Option<heos::RequestedOutput>) -> R<()> {
++    let (confirmed, receipt) = if requested_output.is_some() {
++        let file = path.clone();
++        tauri::async_runtime::spawn_blocking(move || audio::check_track(&file)).await.map_err(err)??;
++        let (sender, receiver) = tokio::sync::oneshot::channel();
++        (Some(sender), Some(receiver))
++    } else { (None, None) };
++    let command = audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
++        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false), confirmed };
++    if let (Some(output), Some(receipt)) = (requested_output, receipt) {
++        return app.state::<heos::Heos>().play_requested(&app, output, command, receipt).await;
++    }
++    state.player.send(command);
+     app.state::<heos::Heos>().playback(&app, true, true).await;
+     Ok(())
+ }
+@@ -605,6 +620,7 @@ fn main() {
+             }
+             let data_dir = app.path().app_data_dir()?;
+             std::fs::create_dir_all(&data_dir)?;
++            app.manage(desktop_control::Pending::default());
+             let db_path = data_dir.join("muso.db");
+             let mut conn = db::open(&db_path)?;
+             if let Err(e) = paintings::rename_legacy(&mut conn, &data_dir) {
+@@ -642,6 +658,7 @@ fn main() {
+             }
+         })
+         .invoke_handler(tauri::generate_handler![
++            desktop_control::desktop_control_ready, desktop_control::desktop_control_reply,
+             heos::heos_rooms,
+             heos::heos_output,
+             heos::heos_group,
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 094ec125825212517581935a0e80ff523f25b198..6477e870ebd037fbcd2085de479f9c371b3b1360 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Muso",
+-  "version": "0.1.54",
++  "version": "0.1.62",
+   "identifier": "app.muso.player",
+   "build": {
+     "frontendDist": "../ui"
+diff --git a/ui/heos.js b/ui/heos.js
+index 015360687d585c6afb83db59a91bf99df2e02a46..4989ac3d63a380711a41a17e180c1aa6e8ba5322 100644
+--- a/ui/heos.js
++++ b/ui/heos.js
+@@ -39,11 +39,19 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
+       el('outputChoices').inert = el('groupEditor').inert = false;
+     }
+   }
++  async function readRooms(address = null) {
++    lastDiscovery = performance.now();
++    rooms = await invoke('heos_rooms', { address, hint: localStorage.getItem('muso.heosAddress') });
++    render();
++  }
++  async function switchOutput(pid) {
++    await invoke('heos_output', {pid});
++    rooms.output = pid;
++    render();
++  }
+   async function refresh(address = null) {
+     await run('Looking for HEOS speakers…', async () => {
+-      lastDiscovery = performance.now();
+-      rooms = await invoke('heos_rooms', { address, hint: localStorage.getItem('muso.heosAddress') });
+-      render();
++      await readRooms(address);
+       status.textContent = rooms.players.length ? '' : 'No HEOS rooms found. Enter the speaker’s IPv4 address and check that both devices are on the same network.';
+       if (!rooms.players.length) el('heosManual').open = true;
+       if (rooms.host && rooms.players.length) {
+@@ -54,11 +62,7 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
+     }, address ? el('heosConnect').querySelector('button') : el('heosRefresh'));
+   }
+   function select(pid, row) {
+-    return run('Switching audio output…', async () => {
+-      await invoke('heos_output', {pid});
+-      rooms.output = pid;
+-      render();
+-    }, row);
++    return run('Switching audio output…', () => switchOutput(pid), row);
+   }
+   function outputRow(pid, name, detail, active, group) {
+     const row = document.createElement('div');
+@@ -254,7 +258,28 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
+   function checkForSpeakers() {
+     if (!busy && performance.now() - lastDiscovery >= 60000) refresh();
+   }
+-  return {openVolume, readLevels, writeLevel, checkForSpeakers, get output() { return rooms.output; }, open({fromPlayer = false} = {}) {
++  function outputChoices() {
++    return [
++      ...rooms.groups.map(g => ({id:leaderOf(g), name:g.name})),
++      ...freeRooms().map(r => ({id:r.pid, name:r.name}))
++    ];
++  }
++  async function remoteOutput(action, pid) {
++    if (busy) throw new Error('Muso is already changing audio output.');
++    busy = true;
++    try {
++      if (action === 'outputs') await readRooms();
++      else {
++        if (pid != null && !outputChoices().some(room => room.id === pid)) throw new Error('Refresh the list of outputs first.');
++        await switchOutput(pid);
++      }
++      return outputChoices();
++    } finally { busy = false; }
++  }
++  return {openVolume, readLevels, writeLevel, checkForSpeakers, remoteOutput,
++    confirmOutput(pid) { rooms.output = pid; render(); },
++    get outputName() { return outputChoices().find(choice => choice.id === rooms.output)?.name || null; },
++    get output() { return rooms.output; }, open({fromPlayer = false} = {}) {
+     if (!busy) endGroup();
+     dialog.classList.toggle('from-player', fromPlayer);
+     dialog.showModal();
+diff --git a/ui/main.js b/ui/main.js
+index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f62724528 100644
+--- a/ui/main.js
++++ b/ui/main.js
+@@ -842,12 +842,8 @@ async function loadAlbums() {
+   annotateGenres(albums);
+   const byId = new Map(albums.map(a => [a.id, a]));
+   albumsById = byId;
+-  const represented = new Set();
+   for (const a of albums) {
+-    const artists = (a.members || []).map(id => {
+-      represented.add(id);
+-      return byId.get(id)?.artist || '';
+-    });
++    const artists = (a.members || []).map(id => byId.get(id)?.artist || '');
+     a.search = [a.artist, a.title, a.year, ...artists].join(' ').toLowerCase();
+   }
+   // Show guest tracks on their principal artist's complete release in both browsing modes.
+@@ -861,16 +857,26 @@ async function loadAlbums() {
+     if (a.members?.length) return a.members.length === 1 && groupedMembers.has(a.members[0]) && !compilationMembers.has(a.members[0]);
+     return !groupedMembers.has(a.id) || compilationMembers.has(a.id);
+   });
+-  titleAlbums = albums.filter(a => !represented.has(a.id));
++  titleAlbums = completeReleases(albums);
+   albumCrates.renderDock();
+   refreshRecent();
+   applyLibraryOrder();
+ }
++function completeReleases(albums) {
++  const members = new Set(albums.flatMap(album => album.members || []));
++  return albums.filter(album => !members.has(album.id));
++}
++function isRecentAlbum(album, now) {
++  return album.first_seen * 1000 + recentWindow > now;
++}
++function recentInOrder(albums, now) {
++  return albums.filter(album => isRecentAlbum(album, now))
++    .sort((a, b) => b.first_seen - a.first_seen || titleOrder.compare(a.title, b.title));
++}
+ function refreshRecent() {
+   clearTimeout(expiryTimer);
+   const now = Date.now();
+-  recentAlbums = scopedAlbums(titleAlbums).filter(a => a.first_seen * 1000 + recentWindow > now)
+-    .sort((a, b) => b.first_seen - a.first_seen || titleOrder.compare(a.title, b.title));
++  recentAlbums = recentInOrder(scopedAlbums(titleAlbums), now);
+   newButton.disabled = !recentAlbums.length;
+   if (recentAlbums.length) {
+     const delay = recentAlbums.at(-1).first_seen * 1000 + recentWindow - now;
+@@ -1063,42 +1069,9 @@ window.__TAURI__.app.getVersion()
+   .then(version => { $('menuVersion').textContent = `Muso v${version}`; })
+   .catch(error => console.warn('Could not read Muso version', error));
+ 
+-let availableUpdate;
+-$('menuVersion').addEventListener('click', async () => {
+-  const button = $('menuVersion');
+-  const status = $('updateStatus');
+-  button.disabled = true;
+-  try {
+-    if (!availableUpdate) {
+-      status.textContent = 'Checking for updates…';
+-      availableUpdate = await window.__TAURI__.updater.check({timeout: 20000});
+-      status.textContent = availableUpdate ? 'Update available' : 'Muso is up to date.';
+-      if (availableUpdate) {
+-        button.textContent = `Install v${availableUpdate.version}`;
+-        button.ariaDescription = 'Download and install update';
+-      }
+-    } else {
+-      let received = 0, total = 0;
+-      status.textContent = 'Downloading update…';
+-      await availableUpdate.downloadAndInstall(({event, data}) => {
+-        if (event === 'Started') total = data.contentLength || 0;
+-        if (event === 'Progress') {
+-          received += data.chunkLength;
+-          if (total) status.textContent = `Downloading… ${Math.floor(100 * received / total)}%`;
+-        }
+-        if (event === 'Finished') status.textContent = 'Installing update…';
+-      });
+-      await availableUpdate.close();
+-      availableUpdate = null;
+-      status.textContent = 'Restart Muso to use the update.';
+-      button.textContent = 'Update installed';
+-      return;
+-    }
+-  } catch (e) {
+-    status.textContent = availableUpdate ? 'Installation failed. Click to retry.' : 'Update check failed. Click to retry.';
+-    console.warn('Muso update', e);
+-  }
+-  button.disabled = false;
++// The Linux companion is updated with Dashbohub's package.
++$('menuVersion').addEventListener('click', () => {
++  $('updateStatus').textContent = 'Muso is updated with Dashbohub.';
+ });
+ 
+ function openMenu() {
+@@ -3102,4 +3075,311 @@ window.addEventListener('keydown', (e) => {
+ window.addEventListener('resize', layout);
+ window.addEventListener('contextmenu', (e) => e.preventDefault());
+ 
++function desktopSleeves() {
++  const album = state.playing?.album || focused();
++  const index = album ? state.albums.findIndex(entry => entry.id === album.id || entry.members?.includes(album.id)) : -1;
++  return [index > 0 ? state.albums[index - 1] : null, album, index >= 0 ? state.albums[index + 1] : null];
++}
++function desktopCoverKey(album) {
++  return album?.art ? album.cover_file || album.id + '.jpg' : null;
++}
++function desktopPlayback() {
++  const p = state.playing, track = p?.tracks[p.index];
++  const [left, album, right] = desktopSleeves();
++  return {
++    playback: !p || p.ended ? 'stopped' : p.paused ? 'paused' : 'playing',
++    hasRecord: !!p, canPlay: !!album, albumId: album?.id || null, album: album?.title || '', artist: track?.artist || album?.artist || '',
++    albumArtist: album?.artist || '', year: album?.year || null, genre: album?.genreName ?? album?.genre?.trim() ?? '',
++    title: track?.title || '', coverKey: desktopCoverKey(album), sleeveKeys: [desktopCoverKey(left), desktopCoverKey(right)],
++    output: heosOutput.output, outputName: heosOutput.outputName
++  };
++}
++function spokenName(name) {
++  return String(name || '').normalize('NFKC').toLocaleLowerCase('de')
++    .replaceAll('ä', 'ae').replaceAll('ö', 'oe').replaceAll('ü', 'ue').replaceAll('ß', 'ss')
++    .normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
++}
++
++const dnbNames = new Set(['dnb', 'd n b', 'd b', 'd and b', 'drum bass', 'drum n bass', 'drum and bass',
++  'drum und bass', 'drumandbass', 'drumnbass']);
++function spokenGenre(name) {
++  const key = spokenName(name);
++  return dnbNames.has(key) ? 'drum and bass' : key;
++}
++
++function catalogYear(value) {
++  return Number.isInteger(value) && value >= 1 && value <= 9999 ? value : null;
++}
++
++async function desktopCrates() {
++  return (await invoke('library_crates', {change:null})).lists;
++}
++async function collectionAlbums(library, query) {
++  if (query.category === 'new') return recentInOrder(completeReleases(library), Date.now());
++  let lists = await desktopCrates();
++  if (query.crateName != null) {
++    const normalized = name => name.trim().normalize('NFKC').toLocaleLowerCase('de');
++    const requested = normalized(query.crateName);
++    lists = lists.filter(list => normalized(list.name) === requested);
++    if (!lists.length) throw new Error('Die angegebene Crate wurde in Muso nicht gefunden.');
++    if (lists.length > 1) throw new Error('Mehrere Muso-Crates haben diesen Namen.');
++  }
++  const byId = new Map(library.map(album => [album.id, album]));
++  const ids = new Set(lists.flatMap(list => list.albums.map(entry => entry.id)));
++  return Array.from(ids, id => byId.get(id)).filter(Boolean);
++}
++const currentDesktopAlbum = () => state.playing?.album || focused();
++const validAlbumId = id => typeof id === 'string' && id.length > 0 && id === id.trim()
++  && !/\p{Cc}/u.test(id) && new TextEncoder().encode(id).length <= 160;
++
++// A second file/edition of the same artist and title still sounds like the same album.
++function desktopAlbumIdentity(album) {
++  const name = value => spokenName(value) || String(value || '').normalize('NFKC').trim().toLowerCase();
++  return JSON.stringify([name(album.artist), name(album.title)]);
++}
++function sameDesktopRelease(a, b) {
++  return !!a && !!b && (a.id === b.id || a.members?.includes(b.id) || b.members?.includes(a.id)
++    || desktopAlbumIdentity(a) === desktopAlbumIdentity(b));
++}
++
++function desktopReleaseNames(library) {
++  const parentNames = new Map();
++  for (const album of library) {
++    for (const member of album.members || []) if (!parentNames.has(member)) parentNames.set(member, desktopAlbumIdentity(album));
++  }
++  return album => parentNames.get(album.id) || desktopAlbumIdentity(album);
++}
++
++function groupDesktopEditions(records, groupName) {
++  const editions = new Map();
++  for (const album of records) {
++    const key = groupName(album);
++    if (!editions.has(key)) editions.set(key, []);
++    editions.get(key).push(album);
++  }
++  return editions;
++}
++
++// One confirmed cycle per filter; switching between a few rooms/crates preserves their positions.
++const desktopShuffleCycles = new Map();
++function openPlaybackOrder(records, library, scope) {
++  const groupName = desktopReleaseNames(library);
++  const editions = groupDesktopEditions(records, groupName);
++  const prior = desktopShuffleCycles.get(scope);
++  const heard = new Set([...(prior?.heard || [])].filter(key => editions.has(key)));
++  const current = state.playing?.album;
++  const currentName = current ? groupName(current) : null;
++
++  // Shuffle albums, not physical copies. Look up tracks lazily so unplugged drives
++  // can be skipped, and an unavailable edition can fall through to a playable copy.
++  const names = [...editions.keys()];
++  for (let i = names.length - 1; i > 0; i--) {
++    const j = Math.floor(Math.random() * (i + 1));
++    [names[i], names[j]] = [names[j], names[i]];
++  }
++  const unseen = [], repeats = [], previous = [], active = [];
++  for (const name of names) {
++    const copies = editions.get(name);
++    if (name === currentName) active.push(copies);
++    else if (name === prior?.last) previous.push(copies);
++    else if (heard.has(name)) repeats.push(copies);
++    else unseen.push(copies);
++  }
++  return {
++    records: [...unseen, ...repeats, ...previous, ...active].flat(),
++    confirm(album) {
++      const key = groupName(album);
++      if (heard.has(key)) heard.clear();
++      heard.add(key);
++      desktopShuffleCycles.delete(scope);
++      desktopShuffleCycles.set(scope, {heard, last:key});
++      if (desktopShuffleCycles.size > 24) desktopShuffleCycles.delete(desktopShuffleCycles.keys().next().value);
++    }
++  };
++}
++
++let previousOtherSuggestions = {scope:null, albumId:null};
++function alternativeOrder(records, library, current, excludedIds, cursor) {
++  const groupName = desktopReleaseNames(library);
++  const excluded = new Set(excludedIds);
++  if (current) excluded.add(current.id);
++  const blocked = new Set(excluded);
++  for (const album of library) {
++    if (excluded.has(album.id)) for (const member of album.members || []) blocked.add(member);
++    if (album.members?.some(member => excluded.has(member))) blocked.add(album.id);
++  }
++  const blockedNames = new Set(library.filter(album => blocked.has(album.id)).map(groupName));
++  if (current) blockedNames.add(groupName(current));
++  // Group copies before rotating so non-adjacent crate entries cannot create an A/B loop.
++  const editions = groupDesktopEditions(records, groupName);
++  for (const [name, group] of editions) for (const album of group) album.alternativeKey = name;
++  const groups = [...editions.values()];
++  let pivot = cursor ? groups.findIndex(group => group.some(album => album.id === cursor)) : -1;
++  if (pivot < 0 && current) pivot = groups.findIndex(group => group.some(album => album.id === current.id));
++  if (pivot < 0 && current) pivot = groups.findIndex(group => group.some(album => sameDesktopRelease(album, current)));
++  const ordered = pivot < 0 ? groups : [...groups.slice(pivot + 1), ...groups.slice(0, pivot + 1)];
++  return ordered.flat().filter(album => !blocked.has(album.id) && !blockedNames.has(album.alternativeKey));
++}
++
++async function libraryMusic(query, suggest, mode = 'library') {
++  const other = mode === 'other';
++  const scoped = mode === 'collection' || (mode !== 'library' && query?.category != null);
++  const artist = spokenName(query?.artist), title = spokenName(query?.album), genre = spokenGenre(query?.genre);
++  const year = catalogYear(query?.year);
++  if (!query || (query.year != null && year === null) || ['artist','album','genre'].some((key, index) => query[key] != null && ![artist,title,genre][index])) {
++    throw new Error('Ungültige Muso-Suchanfrage.');
++  }
++  if ((scoped ? !['new', 'crates'].includes(query.category) : query.category != null)
++    || (query.crateName != null && (query.category !== 'crates' || typeof query.crateName !== 'string' || !query.crateName.trim()))) {
++    throw new Error('Ungültige Muso-Kategorie oder Crate.');
++  }
++  if ((mode === 'exact' && query.albumId == null) || (query.albumId != null && !validAlbumId(query.albumId)) || (query.excludeAlbumIds != null &&
++    (!other || !Array.isArray(query.excludeAlbumIds) || query.excludeAlbumIds.length > 128 || !query.excludeAlbumIds.every(validAlbumId)))) {
++    throw new Error('Ungültige Muso-Album-ID.');
++  }
++  if (!suggest && !other && !scoped && !artist && !title && !genre && year === null && query.albumId == null) throw new Error('Interpret, Genre, Album oder Jahr angeben.');
++  const [library, genres] = await Promise.all([invoke('get_albums'), invoke('genre_state')]);
++  const parents = new Map(genres.genres.map(g => [spokenGenre(g.name), spokenGenre(g.parent)]));
++  const catalog = scoped ? await collectionAlbums(library, query) : library;
++  const matches = [];
++  for (const album of catalog) {
++    if ((query.albumId != null && album.id !== query.albumId) || !album.artist?.trim() || !album.title?.trim() || (artist && artist !== spokenName(album.artist))
++      || (title && title !== spokenName(album.title)) || (year !== null && year !== catalogYear(album.year))) continue;
++    const assigned = genres.albums[album.id];
++    const label = (assigned?.genre || assigned?.tag || album.genre || '').trim() || null;
++    const key = spokenGenre(label);
++    if (genre && genre !== key && genre !== parents.get(key)) continue;
++    matches.push({...album, genreName:label, year:catalogYear(album.year)});
++  }
++  // Prefer a complete release over individual sleeves for the same matching tracks.
++  let records = scoped ? matches : completeReleases(matches)
++    .sort((a,b) => titleOrder.compare(a.title,b.title) || titleOrder.compare(a.artist,b.artist) || a.id.localeCompare(b.id));
++  const current = currentDesktopAlbum();
++  const filter = [artist, title, genre, year, query.albumId, query.category,
++    query.crateName?.trim().normalize('NFKC').toLocaleLowerCase('de'), spokenName(query.room)];
++  const scope = other && suggest ? JSON.stringify([...filter, current?.id]) : null;
++  const shuffle = !suggest && !other && !title && query.albumId == null
++    ? openPlaybackOrder(records, library, JSON.stringify(filter)) : null;
++  if (shuffle) records = shuffle.records;
++  if (other) records = alternativeOrder(records, library, current, query.excludeAlbumIds || [],
++    suggest && previousOtherSuggestions.scope === scope ? previousOtherSuggestions.albumId : null);
++  if (!suggest && title && new Set(records.map(a => spokenName(a.artist))).size > 1) {
++    throw new Error('Mehrere Interpreten haben ein Album mit diesem Titel. Bitte nenne den Interpreten.');
++  }
++  const choices = [], seen = new Set();
++  for (const album of records) {
++    const key = other ? album.alternativeKey : JSON.stringify([spokenName(album.artist), spokenName(album.title), album.year]);
++    if (seen.has(key)) continue;
++    // The local decoder checks that the first track can actually be opened, including on removable drives.
++    const tracks = await invoke('get_tracks', {albumId:album.id, playableStart:true});
++    if (!tracks.length || (other && sameDesktopRelease(album, currentDesktopAlbum())) || (query.category === 'new' && !isRecentAlbum(album, Date.now()))) continue;
++    if (!suggest) return {album,tracks,shuffle};
++    choices.push({albumId:album.id, artist:album.artist, album:album.title, genre:album.genreName, year:album.year});
++    seen.add(key);
++    if (choices.length === 3) break;
++  }
++  if (suggest) {
++    if (other && choices.length) previousOtherSuggestions = {scope, albumId:choices[0].albumId};
++    return choices;
++  }
++  if (other) throw new Error('Muso hat kein anderes abspielbares Album gefunden, das zu dieser Auswahl passt.');
++  if (records.length) throw new Error('Die passenden Alben enthalten keine abspielbaren Titel.');
++  if (year !== null) throw new Error(`In Muso wurde kein Album aus dem Jahr ${year} mit diesen Kriterien gefunden.`);
++  if (scoped) throw new Error(query.category === 'new' ? 'Unter NEU wurde kein passendes Album gefunden.' : 'In den gewählten Crates wurde kein passendes Album gefunden.');
++  if (title) throw new Error('Das angeforderte Album ist mit diesen Kriterien nicht in Muso vorhanden.');
++  if (genre) throw new Error('In Muso wurde kein Album für dieses Genre und die angegebenen Kriterien gefunden.');
++  throw new Error('In Muso wurde kein Album dieses Interpreten gefunden.');
++}
++
++async function desktopPlayMusic(query, mode = 'library') {
++  const {album, tracks, shuffle} = await libraryMusic(query, false, mode);
++  let pid = heosOutput.output, name = 'Dieser Computer';
++  if (query.room != null || pid != null) {
++    const choices = await heosOutput.remoteOutput('outputs');
++    const matches = choices.filter(device => query.room == null ? device.id === pid : spokenName(device.name) === spokenName(query.room));
++    if (matches.length !== 1) throw new Error(matches.length
++      ? 'Mehrere HEOS-Ausgänge entsprechen diesem Raum.' : 'Der angeforderte HEOS-Raum ist nicht erreichbar.');
++    ({id:pid, name} = matches[0]);
++  }
++  if (mode === 'other' && sameDesktopRelease(album, currentDesktopAlbum())) throw new Error('Dieses Album ist bereits ausgewählt.');
++  if (query.category === 'new' && !isRecentAlbum(album, Date.now())) throw new Error('Dieses Album ist inzwischen aus NEU abgelaufen.');
++  const request = ++albumRequest;
++  const p = {album, tracks, index:0, paused:false, ended:false, remaining:[], playbackId:++playbackId};
++  await invoke('play_track', {path:tracks[0].path, duration:tracks[0].duration, playbackId:p.playbackId,
++    vinylLead:vinylSounds.checked ? 'drop' : null, lastTrack:tracks.length === 1, ...vinylTail(p),
++    requestedOutput:{pid, name, select:query.room != null}});
++  if (request !== albumRequest) throw new Error('Die Wiedergabe wurde zwischenzeitlich geändert.');
++  shuffle?.confirm(album);
++  heosOutput.confirmOutput(pid);
++  const queued = albumQueue.find(entry => entry.album.id === album.id);
++  if (queued) removeQueued(queued);
++  personalSets.clear();
++  state.playing = p;
++  if (!tvActive || state.view === 'album') displayAlbum(album);
++  else updatePlayUi();
++  return {albumId:album.id, artist:album.artist, album:album.title, room:name, year:album.year};
++}
++
++listen('requested-output-lost', () => {
++  if (!state.playing) return;
++  Object.assign(state.playing, {paused:true, ended:true, inGroove:false});
++  updatePlayUi();
++});
++async function desktopControl(action, value, query) {
++  const p = state.playing;
++  switch (action) {
++    case 'status': break;
++    case 'listCrates':
++      if (query != null) throw new Error('Beim Auflisten der Crates ist keine Suchanfrage erlaubt.');
++      return (await desktopCrates()).map(list => list.name);
++    case 'findCollectionMusic': return libraryMusic(query, true, 'collection');
++    case 'playCollectionMusic': return desktopPlayMusic(query, 'collection');
++    case 'findOtherMusic': return libraryMusic(query, true, 'other');
++    case 'playOtherMusic': return desktopPlayMusic(query, 'other');
++    case 'playMusicById': return desktopPlayMusic(query, 'exact');
++    case 'findMusic': return libraryMusic(query, true);
++    case 'playArtist':
++      if (!spokenName(query?.artist)) throw new Error('Ein Interpret wird benötigt.');
++      return desktopPlayMusic(query);
++    case 'playMusic': return desktopPlayMusic(query);
++    case 'open':
++      if (state.view === 'album') closeAlbum();
++      break;
++    case 'play':
++      if (!p && focused()) await openLibraryAlbum(focused());
++      else if (p && (p.paused || p.ended)) await togglePlay();
++      break;
++    case 'pause': if (p && !p.paused && !p.ended) await togglePlay(); break;
++    case 'next': await next(); break;
++    case 'previous': await prev(); break;
++    case 'volume': return playerVolume.remoteVolume(null);
++    case 'setVolume': return playerVolume.remoteVolume(value);
++    case 'outputs': case 'selectOutput': return heosOutput.remoteOutput(action, value);
++    case 'cover': {
++      const offset = value === -1 || value === 1 ? value : 0;
++      const album = desktopSleeves()[offset + 1];
++      const key = desktopCoverKey(album);
++      if (!key) return null;
++      const response = await fetch(coverUrl(album, 'thumb'));
++      if (!response.ok) return null;
++      const blob = await response.blob();
++      if (blob.size > 768 * 1024) return null;
++      return new Promise((resolve, reject) => {
++        const reader = new FileReader();
++        reader.onload = () => resolve({key, url:reader.result});
++        reader.onerror = () => reject(new Error('Cannot read artwork'));
++        reader.readAsDataURL(blob);
++      });
++    }
++    default: throw new Error('Unknown Muso control command');
++  }
++  return desktopPlayback();
++}
++listen('desktop-control', async ({payload:{id, action, value, query}}) => {
++  let result = null, error = null;
++  try { result = await desktopControl(action, value, query); }
++  catch (e) { error = String(e); }
++  await invoke('desktop_control_reply', {id, result, error});
++}).then(() => invoke('desktop_control_ready')).catch(e => console.warn('Desktop control unavailable', e));
++
+ boot().catch((e) => toast(String(e), 8000));
+diff --git a/ui/player-volume.js b/ui/player-volume.js
+index 2cbd3fe615145cb088cba5ff556c8d146162b521..466dee65711b112828866be0b1ac248409373a1c 100644
+--- a/ui/player-volume.js
++++ b/ui/player-volume.js
+@@ -57,26 +57,26 @@ function createPlayerVolume(invoke, heos, toast, onClose) {
+     if (restoreFocus) button.focus({preventScroll:true});
+     onClose();
+   }
++  async function readTarget() {
++    await sending;
++    const pid = heos.output;
++    if (pid == null) return {pid, value:await invoke('local_volume'), label:'Muso volume'};
++    const snapshot = await heos.readLevels();
++    const control = snapshot.controls.find(c => c.group) ?? snapshot.controls.find(c => c.id === pid);
++    if (!control || pid !== heos.output) throw new Error('The HEOS output has changed.');
++    return {pid, session:snapshot.session, id:control.id, group:control.group, lastValue:control.value,
++      value:control.value, label:'Volume · ' + control.name};
++  }
+   async function refresh(opening = false) {
+     if (!opening && capsule.classList.contains('open')) return;
+     const version = ++visit, pid = heos.output;
+     try {
+-      await sending;
+-      let value, route = {pid}, label = 'Muso volume';
+-      if (pid == null) value = await invoke('local_volume');
+-      else {
+-        const snapshot = await heos.readLevels();
+-        const control = snapshot.controls.find(c => c.group) ?? snapshot.controls.find(c => c.id === pid);
+-        if (!control) throw new Error('The HEOS output has changed.');
+-        value = control.value;
+-        route = {pid, session:snapshot.session, id:control.id, group:control.group, lastValue:value};
+-        label = 'Volume · ' + control.name;
+-      }
++      const route = await readTarget();
+       if (version !== visit || pid !== heos.output) return;
+-      paint(value);
++      paint(route.value);
+       if (!opening) return;
+       target = route;
+-      range.setAttribute('aria-label', label);
++      range.setAttribute('aria-label', route.label);
+       range.disabled = false;
+       range.focus({preventScroll:true});
+     } catch (e) {
+@@ -139,5 +139,17 @@ function createPlayerVolume(invoke, heos, toast, onClose) {
+   document.addEventListener('pointerdown', e => {
+     if (!controls.contains(e.target) && capsule.classList.contains('open')) close();
+   }, true);
+-  return {close, refresh, settled:() => sending};
++  async function remoteVolume(value) {
++    const route = await readTarget();
++    if (value == null) return route.value;
++    if (route.pid !== heos.output) throw new Error('The audio output has changed.');
++    if (route.pid == null) await invoke('local_volume', {value, save:true});
++    else await heos.writeLevel({session:route.session, id:route.id, group:route.group, value});
++    if (route.pid === heos.output) {
++      if (target?.pid === route.pid) target.lastValue = value;
++      paint(value);
++    }
++    return value;
++  }
++  return {close, refresh, remoteVolume, settled:() => sending};
+ }

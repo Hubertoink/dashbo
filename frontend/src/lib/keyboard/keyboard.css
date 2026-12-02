@@ -1,0 +1,82 @@
+@property --touch-keyboard-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+html[data-dashbo-typing] {
+  --keyboard-motion: 210ms cubic-bezier(.22,.72,.24,1);
+  transition: --touch-keyboard-height var(--keyboard-motion);
+}
+.dashbo-keyboard-dock {
+  --key-height: clamp(24px, 6dvh, 52px);
+  --key-gap: clamp(2px, .7vw, 6px);
+  --key-font: clamp(14px, 2.8vw, 21px);
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2147483647;
+  width: min(100%, 840px);
+  max-width: 100vw;
+  margin: 0 auto;
+  overflow: visible;
+  transform: translateY(calc(100% - var(--touch-keyboard-height)));
+  transition: opacity var(--keyboard-motion);
+  padding: 8px max(5px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
+  border: 1px solid #ffffff36;
+  border-bottom: 0;
+  border-radius: 17px 17px 0 0;
+  color: #f9fbfb;
+  background: linear-gradient(110deg, rgb(20 23 30 / 48%), rgb(19 19 25 / 58%)),
+    #26262d url('../assets/living-field.webp') center 53% / cover no-repeat;
+  box-shadow: 0 -7px 30px #0005;
+  color-scheme: dark;
+  touch-action: manipulation;
+  user-select: none;
+}
+/* If a shorter layout replaces a taller one, its bottom stays covered while
+   the common edge travels down to its new height. */
+.dashbo-keyboard-dock::after {
+  content: ''; position: absolute; inset: 100% -1px auto; height: 100dvh;
+  background: #292a30; pointer-events: none;
+}
+.dashbo-keyboard-dock[inert] { opacity: .65; pointer-events: none; }
+@starting-style { .dashbo-keyboard-dock:popover-open { opacity: .65; } }
+.dashbo-keyboard-dock[data-size=compact] { --key-height: clamp(23px, 5dvh, 40px); --key-font: clamp(13px, 2.5vw, 17px); }
+.dashbo-keyboard-dock[data-size=large] { --key-height: clamp(26px, 7dvh, 64px); --key-font: clamp(15px, 3vw, 24px); }
+.dashbo-keyboard .hg-rows { display: grid; gap: var(--key-gap); }
+.dashbo-keyboard .hg-row { display: flex; justify-content: center; gap: var(--key-gap); }
+.dashbo-keyboard .hg-button {
+  display: grid; place-items: center; flex: 1 1 0; min-width: 0; max-width: 9.5%;
+  height: var(--key-height); min-height: 0; margin: 0; padding: 0;
+  border: 1px solid #ffffff35; border-radius: 7px; color: inherit; background: rgb(38 40 47 / 50%);
+  font: 550 var(--key-font)/1 system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+.dashbo-keyboard .hg-button[data-skbtn="{gap}"] { max-width: none; flex: 3; }
+.dashbo-keyboard .hg-button:is([data-skbtn="{return}"],[data-skbtn="{advance}"],[data-skbtn="{shift}"],[data-skbtn="{erase}"],[data-skbtn="{dismiss}"],[data-skbtn="{symbols}"],[data-skbtn="{letters}"]) {
+  background: rgb(24 26 32 / 64%); font-size: min(var(--key-font), 17px);
+}
+.dashbo-keyboard .hg-button[data-skbtn="{advance}"] { flex: 1.5; max-width: none; }
+.dashbo-keyboard .hg-button[data-skbtn="{return}"] { background: var(--dashbo-accent, #188369); color: var(--dashbo-accent-ink, white); }
+.dashbo-keyboard .hg-activeButton, .dashbo-keyboard .hg-button:active { box-shadow: inset 0 0 0 2px var(--dashbo-accent-light, #abe3cc); }
+html[data-dashbo-typing=page] { scroll-padding-bottom: var(--touch-keyboard-height); }
+html[data-dashbo-typing=page] body::after { content: ''; display: block; height: var(--touch-keyboard-height); }
+dialog.dashbo-sheet[data-touch-keyboard-open] {
+  --sheet-bottom: max(clamp(16px,5.94vh,53px), var(--touch-keyboard-height));
+  bottom: var(--sheet-bottom);
+  height: min(758px, calc(100dvh - var(--sheet-bottom) - 16px));
+}
+@media (max-width: 600px) {
+  dialog.dashbo-sheet[data-touch-keyboard-open] { bottom: var(--touch-keyboard-height); height: calc(100dvh - var(--touch-keyboard-height)); }
+}
+@media (max-height: 480px) {
+  .dashbo-keyboard-dock { --key-height: 8dvh; --key-gap: 2px; padding-block: 3px; }
+  .dashbo-keyboard-dock[data-size] { --key-height: clamp(22px, 7dvh, 32px); }
+  dialog.dashbo-sheet .sheet-grip { transition: height var(--keyboard-motion), margin-top var(--keyboard-motion); }
+  dialog.dashbo-sheet header, dialog.dashbo-sheet footer { transition: padding var(--keyboard-motion); }
+  html:not([data-keyboard-closing]) dialog.dashbo-sheet[data-touch-keyboard-open] .sheet-grip { height: 0; margin-top: 0; }
+  html:not([data-keyboard-closing]) dialog.dashbo-sheet[data-touch-keyboard-open] :is(header, footer) { padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-dashbo-typing] { --keyboard-motion: 0s linear; }
+}

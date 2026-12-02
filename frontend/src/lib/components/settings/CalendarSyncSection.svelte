@@ -1,4 +1,9 @@
 <script lang="ts">
+  import { settingsDraft } from '$lib/settingsDraft';
+  const draft = settingsDraft();
+  type Credentials = {outlookClientId: string; googleClientId: string; googleClientSecret: string};
+  import { onMount } from 'svelte';
+  import { desktopRequest, isDesktop } from '$lib/desktop';
   import type {
     CalendarProviderSyncTargetDto,
     CalendarSyncFeedDto,
@@ -30,6 +35,56 @@
 
   $: feedEnabled = Boolean(calendarSyncFeed?.enabled && calendarSyncFeed?.url);
   $: displayUrl = calendarSyncFeed?.url || calendarSyncFeed?.webcalUrl || '';
+
+  let desktop = false;
+  let outlookClientId = '';
+  let googleClientId = '';
+  let googleClientSecret = '';
+  let googleHasSecret = false;
+  let canEdit = false;
+  let configMessage = '';
+  let exportError = '';
+
+
+  onMount(() => { desktop = isDesktop(); });
+  async function loadConfig() {
+    try {
+      const value = await desktopRequest<{ outlookClientId: string | null; googleClientId: string | null; googleHasSecret: boolean; canEdit: boolean }>('/calendar-sync/config');
+      const saved = draft.hydrate('calendarCredentials', {
+        outlookClientId: value.outlookClientId ?? '', googleClientId: value.googleClientId ?? '', googleClientSecret: ''
+      });
+      ({outlookClientId, googleClientId, googleClientSecret} = saved);
+      googleHasSecret = value.googleHasSecret;
+      canEdit = value.canEdit;
+    } catch (error) { configMessage = String(error); }
+  }
+  async function persistCredentials(credentials: Credentials) {
+    await desktopRequest('/calendar-sync/config', {method:'PUT', body:JSON.stringify(credentials)});
+    if (credentials.googleClientSecret) googleHasSecret = true;
+    if (outlookClientId === credentials.outlookClientId && googleClientId === credentials.googleClientId &&
+        googleClientSecret === credentials.googleClientSecret) {
+      // The OS credential vault owns the secret after the write.
+      draft.forget('calendarCredentials');
+      const stored = {...credentials, googleClientSecret: ''};
+      draft.track('calendarCredentials', 'Kalender-Zugangsdaten', stored, stored, persistCredentials);
+      googleClientSecret = '';
+    }
+  }
+  $: if (canEdit) draft.field('calendarCredentials', 'Kalender-Zugangsdaten',
+    {outlookClientId, googleClientId, googleClientSecret}, persistCredentials);
+
+  async function exportCalendar() {
+    exportError = '';
+    try {
+      const { ics } = await desktopRequest<{ ics: string }>('/calendar-sync/export');
+      const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Dashbo.ics';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (error) { exportError = String(error); }
+  }
 
   function providerLabel(provider: CalendarSyncProvider | string): string {
     return provider === 'google' ? 'Google' : 'Outlook';
@@ -68,6 +123,25 @@
   {:else if !isAdmin}
     <div class="text-white/50 text-sm">Nur Admins können den Kalender-Feed verwalten.</div>
   {:else}
+    {#if desktop}
+      <div class="mb-3 space-y-2 text-sm text-white/70">
+        <button class="h-9 rounded-lg bg-white/10 px-3 hover:bg-white/15" on:click={exportCalendar}>Kalenderdatei exportieren (.ics)</button>
+        {#if exportError}<p class="text-rose-300">{exportError}</p>{/if}
+        <p class="text-xs">Der Abofeed ist auf diesem PC erreichbar, solange Dashbo läuft. Für externe Kalender-Apps benötigt der Feed eine erreichbare HTTPS-Adresse.</p>
+        <details on:toggle={(event) => { if (event.currentTarget.open) void loadConfig(); }}>
+          <summary class="cursor-pointer">Desktop-Anmeldung für Outlook und Google einrichten</summary>
+          <fieldset class="mt-2 grid gap-2" disabled={!canEdit}>
+            <label>Microsoft-Anwendungs-ID <input class="block w-full rounded bg-black/30 p-2" bind:value={outlookClientId} /></label>
+            <p class="text-xs">In Microsoft Entra die Plattform „Mobile und Desktopanwendungen“ mit Rückleitung an http://localhost registrieren.</p>
+            <label>Google-Client-ID <input class="block w-full rounded bg-black/30 p-2" bind:value={googleClientId} /></label>
+            <label>Google-Client-Secret <input class="block w-full rounded bg-black/30 p-2" type="password" autocomplete="off" placeholder={googleHasSecret ? 'Im Schlüsselspeicher gespeichert' : ''} bind:value={googleClientSecret} /></label>
+            <p class="text-xs">In Google Cloud einen OAuth-Client vom Typ „Desktop-App“ mit aktivierter Calendar API verwenden.</p>
+            {#if configMessage}<p role="status">{configMessage}</p>{/if}
+          </fieldset>
+          {#if !canEdit}<p class="text-xs">Der Hauptadmin verwaltet die Desktop-Registrierungen.</p>{/if}
+        </details>
+      </div>
+    {/if}
     {#if feedEnabled}
       <div class="space-y-3">
         <div class="flex items-center gap-2">
@@ -82,7 +156,7 @@
             on:click={() => copyCalendarSyncUrl('https')}
             disabled={calendarSyncBusy}
           >
-            Outlook/Google kopieren
+            {desktop ? 'Feed-Adresse kopieren' : 'Outlook/Google kopieren'}
           </button>
         </div>
 
@@ -184,7 +258,7 @@
             <div class="text-[11px] text-white/45">Erstellt einen Kalender „Dashbo“ im verbundenen Outlook-Konto.</div>
           </div>
           <button class="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium disabled:opacity-50" on:click={doOutlookConnect} disabled={calendarProviderSyncBusy}>
-            Outlook verbinden
+            {desktop ? 'Outlook direkt auf diesem PC verbinden' : 'Outlook verbinden'}
           </button>
         </div>
         {#if outlookConnections.length > 0}

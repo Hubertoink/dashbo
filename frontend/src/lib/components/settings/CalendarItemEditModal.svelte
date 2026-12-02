@@ -7,7 +7,6 @@
   export let title: string;
   export let name: string;
   export let color: string;
-  export let saving = false;
   export let error: string | null = null;
 
   export let colorBg: Record<TagColorKey, string>;
@@ -22,12 +21,8 @@
     color = nextColor;
   }
 
-  function closeIfReady() {
-    if (!saving) onClose();
-  }
-
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && open) closeIfReady();
+    if (event.key === 'Escape' && open) onClose();
   }
 </script>
 
@@ -37,11 +32,11 @@
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div
     class="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center sm:p-4"
-    on:click={(event) => event.currentTarget === event.target && closeIfReady()}
+    on:click={(event) => event.currentTarget === event.target && onClose()}
   >
     <div class="absolute inset-0 bg-black/70"></div>
     <form
-      class="relative w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl border border-white/10 bg-zinc-900 p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+      class="relative w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-dialog border border-white/10 bg-zinc-900 p-5 shadow-2xl sm:rounded-dialog sm:p-6"
       on:submit|preventDefault={onSave}
     >
       <div class="mb-5 flex items-start justify-between gap-4">
@@ -52,8 +47,7 @@
         <button
           type="button"
           class="-mr-1 h-9 w-9 rounded-lg bg-white/10 text-lg leading-none text-white/60 hover:bg-white/15 hover:text-white disabled:opacity-50"
-          on:click={closeIfReady}
-          disabled={saving}
+          on:click={onClose}
           aria-label="Schliessen"
         >
           ×
@@ -66,7 +60,6 @@
           class="h-11 w-full rounded-lg border-0 bg-white/10 px-3 text-sm text-white placeholder:text-white/40 focus:ring-2 focus:ring-cyan-300/50"
           bind:value={name}
           maxlength="40"
-          disabled={saving}
         />
       </label>
 
@@ -92,7 +85,6 @@
                 color === colorName ? 'border-white/70 bg-white/15' : 'border-white/10 bg-white/5 hover:bg-white/10'
               }`}
               on:click={() => chooseColor(colorName)}
-              disabled={saving}
               aria-label={`Farbe ${colorName}`}
             >
               <span class={`h-4 w-4 rounded-full ${colorBg[colorName]}`}></span>
@@ -115,17 +107,16 @@
         <button
           type="button"
           class="h-11 flex-1 rounded-lg bg-white/10 text-sm font-medium text-white/80 transition hover:bg-white/15 disabled:opacity-50"
-          on:click={closeIfReady}
-          disabled={saving}
+          on:click={onClose}
         >
           Schließen
         </button>
         <button
           type="submit"
           class="h-11 flex-1 rounded-lg bg-white/20 text-sm font-semibold text-white transition hover:bg-white/25 disabled:opacity-50"
-          disabled={saving || !name.trim()}
+          disabled={!name.trim()}
         >
-          {saving ? 'Speichert…' : 'Speichern'}
+          Übernehmen
         </button>
       </div>
     </form>

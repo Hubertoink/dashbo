@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     dismissRecurringSuggestion,
-    createTodo,
     fetchEvents,
     fetchSettings,
     fetchTodos,
@@ -13,6 +12,8 @@
   } from '$lib/api';
   import { formatGermanShortDate, sameDay } from '$lib/date';
   import { pushToast } from '$lib/stores/toast';
+  import { preferredTaskSource, plannerTaskDate, taskSources, taskProviderWarning, SUPER_PRODUCTIVITY_ID } from '$lib/taskSources';
+  import { isDesktop } from '$lib/desktop';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import WeekPlannerTimeGrid from './WeekPlannerTimeGrid.svelte';
@@ -48,6 +49,7 @@
   let quickAddPrefillEndTime: string | null = null;
   let quickAddPrefillAllDay: boolean | null = null;
   let quickAddPrefillPersonIds: number[] | null = null;
+  let quickAddPrefillCalendarId: number | null = null;
   let quickAddPrefillTagId: number | null = null;
   let quickAddAcceptedSuggestionKey: string | null = null;
 
@@ -62,6 +64,7 @@
     quickAddPrefillEndTime = null;
     quickAddPrefillAllDay = null;
     quickAddPrefillPersonIds = null;
+    quickAddPrefillCalendarId = null;
     quickAddPrefillTagId = null;
     quickAddAcceptedSuggestionKey = null;
     quickAddOpen = true;
@@ -76,6 +79,7 @@
     quickAddPrefillEndTime = hhmmFromMinutes(bucket15(minutesSinceMidnight(end)));
     quickAddPrefillAllDay = false;
     quickAddPrefillPersonIds = null;
+    quickAddPrefillCalendarId = null;
     quickAddPrefillTagId = null;
     quickAddAcceptedSuggestionKey = null;
     quickAddOpen = true;
@@ -90,6 +94,7 @@
     quickAddPrefillEndTime = null;
     quickAddPrefillAllDay = true;
     quickAddPrefillPersonIds = null;
+    quickAddPrefillCalendarId = null;
     quickAddPrefillTagId = null;
     quickAddAcceptedSuggestionKey = null;
     quickAddOpen = true;
@@ -100,6 +105,7 @@
   }
 
   type EventSuggestionDto = {
+    webCalendarId?: number;
     suggestionKey: string;
     title: string;
     description?: string | null;
@@ -134,6 +140,10 @@
   onMount(() => {
     if (recurringSuggestionsEnabled) {
       void loadDismissed();
+    }
+    if (isDesktop()) {
+      const timer = setInterval(() => { if (todoEnabled) void loadTodos(); }, 60000);
+      return () => clearInterval(timer);
     }
   });
 
@@ -460,6 +470,7 @@
           startAt: start.toISOString(),
           endAt: end ? end.toISOString() : null,
           allDay: false,
+          webCalendarId: agg.sample.webCalendarId,
           tag: agg.sample.tag,
           person: agg.sample.person,
           persons: agg.sample.persons,
@@ -568,6 +579,7 @@
               startAt: isoNoonLocal(day),
               endAt: null,
               allDay: true,
+              webCalendarId: e.webCalendarId,
               tag: e.tag,
               person: e.person,
               persons: e.persons,
@@ -625,9 +637,12 @@
   // ToDos
   let todoLoaded = false;
   let todoItems: TodoItemDto[] = [];
+  let taskConnections: { id: number; label: string; color?: string }[] = [];
+  let taskWarning = '';
   let todoListName = 'Dashbo';
   let todoListNames: string[] = [];
   let todoModalOpen = false;
+  let todoModalItem: TodoItemDto | null = null;
   let todoModalListName = '';
   let todoModalConnectionId: number | null = null;
   let todoPrefillDueAt: string | null = null;
@@ -635,8 +650,6 @@
   const DASHBO_TODO_CONNECTION_ID = -1;
 
   // Quick add todo (title-only)
-  let todoQuickText = '';
-  let todoQuickSaving = false;
   let todoDragActive = false;
   let todoDragOverDayKey: number | null = null;
 
@@ -654,8 +667,12 @@
       todoListName = r.listName;
       todoListNames = Array.isArray(r.listNames) ? r.listNames : [];
       todoItems = Array.isArray(r.items) ? r.items : [];
-    } catch {
-      todoItems = [];
+      taskWarning = taskProviderWarning(r);
+      if (isDesktop()) {
+        taskConnections = (await taskSources(r)).map(c => ({ id: c.id, label: c.displayName || 'Super Productivity', color: c.color, preferred: c.preferred }));
+      }
+    } catch (e) {
+      taskWarning = e instanceof Error ? e.message : 'Aufgaben konnten nicht geladen werden.';
     } finally {
       todoLoaded = true;
     }
@@ -670,8 +687,9 @@
     const m = new Map<number, TodoItemDto[]>();
     for (const t of todoItems) {
       if (t.completed) continue; // skip completed
-      if (!t.dueAt) continue; // only those with due date
-      const d = new Date(t.dueAt);
+      const day = plannerTaskDate(t);
+      if (!day) continue;
+      const d = new Date(day);
       if (Number.isNaN(d.getTime())) continue;
       const dayStart = startOfLocalDay(d);
       const k = dayStart.getTime();
@@ -687,7 +705,7 @@
   })();
 
   // Todos without due date (for inbox bar)
-  $: inboxTodos = todoItems.filter((t) => !t.completed && !t.dueAt);
+  $: inboxTodos = todoItems.filter((t) => !t.completed && !plannerTaskDate(t));
 
   async function toggleTodo(item: TodoItemDto) {
     const newCompleted = !item.completed;
@@ -715,8 +733,9 @@
       });
       await loadTodos();
       if (newCompleted) pushToast('ToDo erledigt', 'success');
-    } catch {
+    } catch (e) {
       await loadTodos();
+      pushToast(e instanceof Error ? e.message : 'Aufgabe konnte nicht gespeichert werden.', 'error');
     }
   }
 
@@ -724,15 +743,15 @@
     todoData: { connectionId: number; listId: string; taskId: string; title: string },
     targetDate: Date
   ) {
-    // Set dueAt to noon on the target date
-    const dueAt = isoNoonLocal(targetDate);
+    const change = todoData.connectionId === SUPER_PRODUCTIVITY_ID
+      ? { startAt: isoNoonLocal(targetDate) } : { dueAt: isoNoonLocal(targetDate) };
 
     // Optimistic update: move from inbox to day
     todoItems = todoItems.map((t) =>
       t.connectionId === todoData.connectionId &&
       t.listId === todoData.listId &&
       t.taskId === todoData.taskId
-        ? { ...t, dueAt }
+        ? { ...t, ...change }
         : t
     );
 
@@ -741,50 +760,30 @@
         connectionId: todoData.connectionId,
         listId: todoData.listId,
         taskId: todoData.taskId,
-        dueAt
+        ...change
       });
       await loadTodos();
-    } catch {
+    } catch (e) {
       await loadTodos();
+      pushToast(e instanceof Error ? e.message : 'Aufgabe konnte nicht verschoben werden.', 'error');
     }
   }
 
+  function editTodo(item: TodoItemDto) {
+    todoModalItem = item;
+    todoModalOpen = true;
+  }
+
   function openTodoCreate(dueDate?: Date | null) {
+    todoModalItem = null;
     todoModalListName = (todoListNames && todoListNames.length > 0 ? todoListNames[0] : todoListName) || '';
-    todoModalConnectionId = todoItems.length > 0 ? todoItems[0]!.connectionId : DASHBO_TODO_CONNECTION_ID;
+    todoModalConnectionId = preferredTaskSource(taskConnections, todoItems[0]?.connectionId ?? DASHBO_TODO_CONNECTION_ID);
     todoPrefillDueAt = dueDate ? isoNoonLocal(dueDate) : null;
     todoModalOpen = true;
   }
 
   function closeTodoModal() {
     todoModalOpen = false;
-  }
-
-  async function submitQuickTodo() {
-    const title = todoQuickText.trim();
-    if (!title) return;
-    if (!todoEnabled) return;
-    if (todoQuickSaving) return;
-
-    todoQuickSaving = true;
-    try {
-      const listName = (todoListNames && todoListNames.length > 0 ? todoListNames[0] : todoListName) || '';
-      await createTodo({
-        ...(listName ? { listName } : {}),
-        title,
-        description: null,
-        startAt: null,
-        dueAt: null
-      });
-      todoQuickText = '';
-      await loadTodos();
-      pushToast('ToDo erstellt', 'success');
-    } catch (err) {
-      console.error('Quick todo create failed', err);
-      pushToast('Fehler beim ToDo anlegen', 'error');
-    } finally {
-      todoQuickSaving = false;
-    }
   }
 
   function mondayStart(d: Date) {
@@ -877,6 +876,7 @@
     quickAddPrefillEndTime = s.endAt ? timeFromIso(s.endAt) : '';
     quickAddPrefillAllDay = Boolean(s.allDay);
     quickAddPrefillPersonIds = (s.persons && s.persons.length > 0 ? s.persons : s.person ? [s.person] : []).map((p: PersonDto) => p.id);
+    quickAddPrefillCalendarId = s.webCalendarId ?? null;
     quickAddPrefillTagId = s.tag?.id ?? null;
     quickAddAcceptedSuggestionKey = s.suggestionKey;
     quickAddOpen = true;
@@ -975,7 +975,7 @@
         {todosByDay}
         todoDragActive={todoDragActive}
         todoDragOverDayKey={todoDragOverDayKey}
-        onToggleTodo={toggleTodo}
+        onToggleTodo={toggleTodo} onEditTodo={editTodo}
         onAddTodo={openTodoCreate}
         onTodoDrop={handleTodoDrop}
         onAddEvent={(d) => openQuickAdd(d)}
@@ -991,14 +991,12 @@
   </div>
 
   {#if todoEnabled}
+    {#if taskWarning}<p role="status" class="px-3 text-xs text-amber-200">{taskWarning}</p>{/if}
     <WeekPlannerTodoBar
       items={inboxTodos}
-      onToggleTodo={toggleTodo}
+      onToggleTodo={toggleTodo} onEditTodo={editTodo}
       {days}
       onTodoDrop={handleTodoDrop}
-      bind:quickAddText={todoQuickText}
-      quickAddSaving={todoQuickSaving}
-      onQuickAdd={submitQuickTodo}
       onOpenCreateModal={() => openTodoCreate(null)}
       onTodoDragActiveChange={(v) => {
         todoDragActive = v;
@@ -1017,7 +1015,7 @@
   {#if todoEnabled}
     <button
       type="button"
-      class={`fixed z-[60] h-14 w-14 rounded-full shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform ${tone === 'dark' ? 'bg-gradient-to-br from-zinc-800 to-zinc-900 text-white ring-2 ring-black/15' : 'bg-gradient-to-br from-blue-400 to-indigo-500 text-white ring-2 ring-blue-300/20'}`}
+      class="dashbo-primary fixed z-[60] h-14 w-14 rounded-full shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
       style="bottom: calc(1.5rem + env(safe-area-inset-bottom)); right: 1.5rem;"
       aria-label="Neuen Termin erstellen"
       on:click={() => openQuickAdd(new Date(selectedDate))}
@@ -1042,6 +1040,7 @@
   prefillAllDay={quickAddPrefillAllDay}
   prefillPersonIds={quickAddPrefillPersonIds}
   prefillTagId={quickAddPrefillTagId}
+  prefillCalendarId={quickAddPrefillCalendarId}
   {outlookConnected}
   {todoEnabled}
   onClose={closeQuickAdd}
@@ -1053,8 +1052,8 @@
   {tone}
   onClose={closeTodoModal}
   onSaved={() => loadTodos()}
-  mode="create"
-  item={null}
+  mode={todoModalItem ? 'edit' : 'create'}
+  item={todoModalItem}
   listNames={todoListNames && todoListNames.length > 0 ? todoListNames : [todoListName]}
   selectedListName={todoModalListName}
   onChangeListName={(v) => (todoModalListName = v)}
@@ -1062,7 +1061,8 @@
     new Map(
       [
         { id: DASHBO_TODO_CONNECTION_ID, label: 'Dashbo', color: 'emerald' },
-        ...todoItems.map((i) => ({ id: i.connectionId, label: i.connectionLabel || 'Outlook', color: i.color }))
+        ...todoItems.map((i) => ({ id: i.connectionId, label: i.connectionLabel || 'Outlook', color: i.color })),
+        ...taskConnections
       ].map((c) => [String(c.id), c])
     ).values()
   ).sort((a, b) => a.label.localeCompare(b.label))}

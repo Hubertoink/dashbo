@@ -3,6 +3,8 @@ node_modules/
 **/node_modules/
 
 # Builds
+/src-tauri/target/
+/src-tauri/gen/
 **/dist/
 **/.svelte-kit/
 **/build/
@@ -25,6 +27,7 @@ Thumbs.db
 
 # Local restore artifacts
 _mittwald_backup/
+__pycache__/
 
 # Downloaded hosting backups
 backup-*.zip
@@ -36,3 +39,5 @@ backups/
 
 # Local secrets (never commit)
 _secrets/
+
+!src-tauri/src/**/*.sql

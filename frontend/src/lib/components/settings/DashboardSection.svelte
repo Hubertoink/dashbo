@@ -2,6 +2,7 @@
   import type { HueStatusDto, OutlookConnectionDto, SettingsDto } from '$lib/api';
 
   import DashboardPreview from '$lib/components/DashboardPreview.svelte';
+  import type { FieldAppearance } from '$lib/livingField/appearance';
   import BackgroundSection from '$lib/components/settings/BackgroundSection.svelte';
   import DashboardWidgetsSection from '$lib/components/settings/DashboardWidgetsSection.svelte';
 
@@ -15,24 +16,12 @@
   export let outlookConnections: OutlookConnectionDto[];
 
   export let weatherLocation: string;
-  export let weatherSaving: boolean;
-  export let weatherError: string | null;
-  export let saveWeatherLocation: () => void | Promise<void>;
 
   export let holidaysEnabled: boolean;
-  export let holidaysSaving: boolean;
-  export let holidaysError: string | null;
-  export let saveHolidays: () => void | Promise<void>;
 
   export let todoEnabled: boolean;
-  export let todoSaving: boolean;
-  export let todoError: string | null;
-  export let saveTodo: () => void | Promise<void>;
 
   export let hueEnabled: boolean;
-  export let hueSaving: boolean;
-  export let hueError: string | null;
-  export let saveHue: () => void | Promise<void>;
   export let hueStatus: HueStatusDto | null;
   export let hueStatusLoading: boolean;
   export let refreshHueStatus: () => void | Promise<void>;
@@ -42,57 +31,27 @@
   export let pairHue: () => void | Promise<void>;
 
   export let todoListNamesText: string;
-  export let todoListNamesSaving: boolean;
-  export let todoListNamesError: string | null;
-  export let saveTodoListNames: () => void | Promise<void>;
 
   export let todoDefaultConnectionId: number | null;
-  export let todoDefaultConnectionSaving: boolean;
-  export let todoDefaultConnectionError: string | null;
-  export let saveTodoDefaultConnection: () => void | Promise<void>;
 
   export let newsEnabled: boolean;
-  export let newsSaving: boolean;
-  export let newsError: string | null;
-  export let saveNews: () => void | Promise<void>;
 
   export let scribbleEnabled: boolean;
-  export let scribbleSaving: boolean;
-  export let scribbleError: string | null;
-  export let saveScribble: () => void | Promise<void>;
 
   export let scribbleStandbySeconds: number;
-  export let scribbleStandbySecondsSaving: boolean;
-  export let scribbleStandbySecondsError: string | null;
-  export let saveScribbleStandbySeconds: () => void | Promise<void>;
 
   export let scribblePaperLook: boolean;
-  export let scribblePaperLookSaving: boolean;
-  export let scribblePaperLookError: string | null;
-  export let saveScribblePaperLook: () => void | Promise<void>;
 
   export let newsFeeds: import('$lib/api').NewsFeedId[];
-  export let newsFeedsSaving: boolean;
-  export let newsFeedsError: string | null;
-  export let saveNewsFeeds: () => void | Promise<void>;
   export let newsLinkTarget: import('$lib/api').NewsLinkTarget;
-  export let newsLinkTargetSaving: boolean;
-  export let newsLinkTargetError: string | null;
-  export let saveNewsLinkTarget: () => void | Promise<void>;
 
   export let clockStyle: import('$lib/clockStyle').ClockStyle;
-  export let clockStyleSaving: boolean;
-  export let clockStyleError: string | null;
-  export let saveClockStyle: () => void | Promise<void>;
 
   export let edgeBaseUrl: string;
   export let edgeToken: string;
-  export let edgeSaving: boolean;
   export let edgePlayerWidgetEnabled: boolean;
-  export let saveEdgePlayerWidgetEnabled: () => void | Promise<void>;
 
   export let openEdgeSetup: () => void;
-  export let saveEdgeConfig: () => void | Promise<void>;
 
   export let testEdgeConnection: () => void | Promise<void>;
   export let edgeTestBusy: boolean;
@@ -100,19 +59,15 @@
   export let edgeTestOk: boolean | null;
 
   export let edgeHeosEnabled: boolean;
-  export let saveEdgeHeosEnabled: () => void | Promise<void>;
 
   export let edgeHeosHosts: string;
   export let isLocalhostUrl: (value: string) => boolean;
 
   export let dashboardGlassBlurEnabled: boolean;
-  export let saveDashboardGlassBlurEnabled: () => void | Promise<void>;
 
   export let dashboardTextStyle: import('$lib/clockStyle').ClockStyle;
-  export let saveDashboardTextStyle: () => void | Promise<void>;
 
   export let dashboardBgDimming: number;
-  export let saveDashboardBgDimming: () => void | Promise<void>;
 
   export let heosGroupPlayers: HeosPlayerDto[];
   export let heosGroupSelected: Record<string, boolean>;
@@ -134,15 +89,11 @@
   export let getHeosGroupLeaderPid: (g: HeosGroupDto) => number | null;
 
   export let backgroundRotateEnabled: boolean;
-  export let rotateSaving: boolean;
-  export let rotateError: string | null;
-  export let saveBackgroundRotate: () => void | Promise<void>;
+  export let backgroundLivingFieldEnabled: boolean;
+  export let livingFieldAppearance: FieldAppearance;
 
   export let backgroundRotateImages: string[];
-  export let rotateImagesSaving: boolean;
-  export let rotateImagesError: string | null;
   export let toggleBackgroundRotateImage: (filename: string) => void;
-  export let saveBackgroundRotateImages: () => void | Promise<void>;
 
   export let uploadFiles: File[];
   export let savingBg: boolean;
@@ -154,6 +105,7 @@
 
   export let onChooseUploadFilesFrom: (source: 'files' | 'folder', files: FileList | null | undefined) => void;
   export let doUpload: () => void | Promise<void>;
+  export let selectedBackground: string | null;
   export let chooseBg: (filename: string) => void | Promise<void>;
 
   export let deletingBg: boolean;
@@ -173,21 +125,9 @@
           {settings}
           {outlookConnections}
           bind:weatherLocation
-          {weatherSaving}
-          {weatherError}
-          {saveWeatherLocation}
           bind:holidaysEnabled
-          {holidaysSaving}
-          {holidaysError}
-          {saveHolidays}
           bind:todoEnabled
-          {todoSaving}
-          {todoError}
-          {saveTodo}
           bind:hueEnabled
-          {hueSaving}
-          {hueError}
-          {saveHue}
           {hueStatus}
           {hueStatusLoading}
           {refreshHueStatus}
@@ -196,62 +136,28 @@
           {huePairMessage}
           {pairHue}
           bind:todoListNamesText
-          {todoListNamesSaving}
-          {todoListNamesError}
-          {saveTodoListNames}
           bind:todoDefaultConnectionId
-          {todoDefaultConnectionSaving}
-          {todoDefaultConnectionError}
-          {saveTodoDefaultConnection}
           bind:newsEnabled
-          {newsSaving}
-          {newsError}
-          {saveNews}
           bind:scribbleEnabled
-          {scribbleSaving}
-          {scribbleError}
-          {saveScribble}
           bind:scribbleStandbySeconds
-          {scribbleStandbySecondsSaving}
-          {scribbleStandbySecondsError}
-          {saveScribbleStandbySeconds}
           bind:scribblePaperLook
-          {scribblePaperLookSaving}
-          {scribblePaperLookError}
-          {saveScribblePaperLook}
           bind:newsFeeds
-          {newsFeedsSaving}
-          {newsFeedsError}
-          {saveNewsFeeds}
           bind:newsLinkTarget
-          {newsLinkTargetSaving}
-          {newsLinkTargetError}
-          {saveNewsLinkTarget}
           bind:clockStyle
-          {clockStyleSaving}
-          {clockStyleError}
-          {saveClockStyle}
           bind:edgeBaseUrl
           bind:edgeToken
-          {edgeSaving}
           bind:edgePlayerWidgetEnabled
-          {saveEdgePlayerWidgetEnabled}
           {openEdgeSetup}
-          {saveEdgeConfig}
           {testEdgeConnection}
           {edgeTestBusy}
           {edgeTestMessage}
           {edgeTestOk}
           bind:edgeHeosEnabled
-          {saveEdgeHeosEnabled}
           bind:edgeHeosHosts
           {isLocalhostUrl}
           bind:dashboardGlassBlurEnabled
-          {saveDashboardGlassBlurEnabled}
           bind:dashboardTextStyle
-          {saveDashboardTextStyle}
           bind:dashboardBgDimming
-          {saveDashboardBgDimming}
           {heosGroupPlayers}
           {heosGroupSelected}
           {heosGroupBusy}
@@ -277,14 +183,10 @@
         {authed}
         {settings}
         bind:backgroundRotateEnabled
-        {rotateSaving}
-        {rotateError}
-        {saveBackgroundRotate}
+        bind:backgroundLivingFieldEnabled
+        bind:livingFieldAppearance
         bind:backgroundRotateImages
-        {rotateImagesSaving}
-        {rotateImagesError}
         toggleRotateImage={toggleBackgroundRotateImage}
-        {saveBackgroundRotateImages}
         {uploadFiles}
         {savingBg}
         {uploadProgress}
@@ -293,6 +195,7 @@
         bind:folderInputEl
         {onChooseUploadFilesFrom}
         {doUpload}
+        {selectedBackground}
         {chooseBg}
         {deletingBg}
         {requestDeleteBg}

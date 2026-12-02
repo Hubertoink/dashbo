@@ -1,4 +1,5 @@
 import type { OutlookConnectionDto, TodosResponseDto } from '$lib/api';
+import { preferredTaskSource, type TaskSource } from '$lib/taskSources';
 
 export const DASHBO_TODO_CONNECTION_ID = -1;
 
@@ -7,6 +8,7 @@ export type PlannerTodoAccount = {
   label: string;
   email: string | null;
   color?: string;
+  preferred?: boolean;
 };
 
 export function getPlannerTodoAccountLabel(connection: OutlookConnectionDto | null | undefined): string {
@@ -18,14 +20,15 @@ export function getPlannerTodoAccountLabel(connection: OutlookConnectionDto | nu
   return name;
 }
 
-export function buildPlannerTodoAccounts(outlookConnections: OutlookConnectionDto[]): PlannerTodoAccount[] {
+export function buildPlannerTodoAccounts(outlookConnections: TaskSource[]): PlannerTodoAccount[] {
   return [
     { id: DASHBO_TODO_CONNECTION_ID, label: 'Dashbo', email: null, color: 'emerald' },
     ...outlookConnections.map((connection) => ({
       id: connection.id,
       label: getPlannerTodoAccountLabel(connection),
       email: connection.email || null,
-      color: connection.color
+      color: connection.color,
+      preferred: connection.preferred
     }))
   ];
 }
@@ -43,7 +46,7 @@ export function getInitialTodoCreateState(input: {
   todoAccounts: PlannerTodoAccount[];
 }): { listName: string; connectionId: number } {
   const listName = (input.todoListNames.length > 0 ? input.todoListNames[0] : input.todoListName) || '';
-  const connectionId = input.todoAccounts.length > 0 ? input.todoAccounts[0]!.id : DASHBO_TODO_CONNECTION_ID;
+  const connectionId = preferredTaskSource(input.todoAccounts, input.todoAccounts[0]?.id ?? DASHBO_TODO_CONNECTION_ID);
   return { listName, connectionId };
 }
 

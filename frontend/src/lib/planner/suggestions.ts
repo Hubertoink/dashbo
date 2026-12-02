@@ -8,8 +8,9 @@ export type PlannerSuggestionDto = {
   startTime: string | null;
   endTime: string | null;
   allDay: boolean;
-  tagId: number | null;
-  personIds: number[];
+  webCalendarId?: number;
+  tag: EventDto['tag'];
+  persons: PersonDto[];
   signature: string;
 };
 
@@ -54,8 +55,9 @@ export function generatePlannerSuggestions(events: EventDto[], dismissedSuggesti
       allDay: false,
       startTime: suggestion.startTime,
       endTime: suggestion.endTime,
-      tagId: suggestion.sample.tag?.id ?? null,
-      personIds: persons.map((person) => person.id),
+      webCalendarId: suggestion.sample.webCalendarId,
+      tag: suggestion.sample.tag,
+      persons,
       signature: suggestion.suggestionKey
     };
   });

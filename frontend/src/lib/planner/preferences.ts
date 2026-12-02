@@ -1,19 +1,27 @@
+import { mediaUrl } from '$lib/desktop';
 import type { SettingsDto } from '$lib/api';
 
 export type PlannerViewMode = 'agenda' | 'week' | 'month';
 export type PlannerWeekSpan = 3 | 7;
 
-const DEFAULT_BACKGROUND = '/background.jpg';
+export const DEFAULT_BACKGROUND = '/a_foggy_forest_with_trees.jpg';
 
-export function pickPlannerBackground(settings: SettingsDto): string {
-  const uploaded = (settings.images ?? []).map((image) => `/api/media/${image}`);
+export function pickPlannerBackground(settings: SettingsDto, fallback = DEFAULT_BACKGROUND): string {
+  const uploaded = (settings.images ?? []).map((image) => mediaUrl(image));
   if (uploaded.length > 0) {
-    const preferred = settings.background ? `/api/media/${settings.background}` : null;
+    const preferred = settings.background ? mediaUrl(settings.background) : null;
     return preferred && uploaded.includes(preferred) ? preferred : (uploaded[0] ?? DEFAULT_BACKGROUND);
   }
 
   if (settings.backgroundUrl) return `/api${settings.backgroundUrl}`;
-  return DEFAULT_BACKGROUND;
+  return fallback;
+}
+
+export function rotatingPhotos(settings: Pick<SettingsDto,'images'|'backgroundRotateImages'|'backgroundRotateEnabled'>): string[] {
+  if (!settings.backgroundRotateEnabled) return [];
+  const uploaded = settings.images ?? [];
+  const subset = settings.backgroundRotateImages?.filter(name => uploaded.includes(name)) ?? [];
+  return (subset.length ? subset : uploaded).map(mediaUrl);
 }
 
 export function normalizeDismissedSuggestions(value: unknown): string[] {

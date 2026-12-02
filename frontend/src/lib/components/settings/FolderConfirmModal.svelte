@@ -11,7 +11,7 @@
   <div class="fixed inset-0 z-50 bg-black/60" on:click={cancelFolderSelection}>
     <div class="min-h-full flex items-center justify-center p-6">
       <div
-        class="w-full max-w-md rounded-2xl bg-black/70 border border-white/10 backdrop-blur-md p-5"
+        class="w-full max-w-md rounded-dialog bg-black/70 border border-white/10 backdrop-blur-md p-5"
         on:click|stopPropagation
       >
         <div class="text-base font-semibold mb-1">Ordner-Upload übernehmen?</div>

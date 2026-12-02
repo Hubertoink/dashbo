@@ -16,7 +16,7 @@
     on:click={(e) => e.currentTarget === e.target && (resetFor = null)}
   >
     <div class="absolute inset-0 bg-black/70"></div>
-    <div class="relative bg-zinc-900 rounded-2xl p-6 w-full max-w-sm border border-white/10">
+    <div class="relative bg-zinc-900 rounded-dialog p-6 w-full max-w-sm border border-white/10">
       <div class="font-semibold text-lg mb-1">Passwort zurücksetzen</div>
       <div class="text-white/50 text-sm mb-4">{resetFor.email}</div>
 
@@ -36,7 +36,7 @@
           class="flex-1 h-10 rounded-lg bg-white/20 hover:bg-white/25 text-sm font-medium"
           on:click={doResetPassword}
         >
-          Speichern
+          Passwort zurücksetzen
         </button>
         <button
           class="flex-1 h-10 rounded-lg bg-white/10 hover:bg-white/15 text-sm"

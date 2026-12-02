@@ -1,21 +1,26 @@
+import { isDesktop, desktopRequest, uploadDesktopBackground } from './desktop';
+import type { FieldAppearance } from './livingField/appearance';
 import type { ClockStyle } from './clockStyle';
 import { edgeFetchJson, getEdgeBaseUrlFromStorage, getEdgeTokenFromStorage } from './edge';
 
 export type EventDto = {
   id: number;
   occurrenceId: string;
-  source?: 'dashbo' | 'outlook';
+  source?: 'dashbo' | 'web' | 'outlook';
+  webCalendarId?: number;
   externalId?: string | null;
   title: string;
   description: string | null;
   location: string | null;
   startAt: string;
   endAt: string | null;
+  seriesStartAt?: string;
+  seriesEndAt?: string | null;
   allDay: boolean;
   tag: TagDto | null;
   person: PersonDto | null;
   persons?: PersonDto[];
-  recurrence: { freq: 'weekly' | 'monthly'; interval: number; until: string | null } | null;
+  recurrence: { freq: 'weekly' | 'monthly'; interval: number; until: string | null; timeZone?: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -95,6 +100,8 @@ export type NewsItemDto = {
 };
 
 export type NewsResponseDto = {
+  stale?: boolean;
+  fetchedAt?: string | null;
   enabled: boolean;
   source: 'zeit' | 'guardian' | 'newyorker' | 'sz' | 'mixed';
   items: NewsItemDto[];
@@ -172,6 +179,7 @@ export function decodeJwtPayload<T = any>(token: string): T | null {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  if (isDesktop()) return desktopRequest<T>(path, init);
   const token = getToken();
   const resp = await fetch(`${API_BASE}${path}`, {
     headers: {
@@ -225,11 +233,12 @@ async function edgeApi<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function shouldUseEdgeForHue(): boolean {
-  return Boolean(getEdgeBaseUrlFromStorage());
+  return !isDesktop() && Boolean(getEdgeBaseUrlFromStorage());
 }
 
-export async function fetchEvents(from: Date, to: Date): Promise<EventDto[]> {
+export async function fetchEvents(from: Date, to: Date, options?: {fresh?: boolean}): Promise<EventDto[]> {
   const qs = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  if (options?.fresh) qs.set('fresh','1');
   return api<EventDto[]>(`/events?${qs.toString()}`);
 }
 
@@ -444,6 +453,22 @@ export async function createTodo(input: {
   return api<{ ok: true }>('/todos/create', { method: 'POST', body: JSON.stringify(input) });
 }
 
+// A numeric event ID is only unique within its source calendar.
+export function calendarPath(path: string, webCalendarId: number | null, query = new URLSearchParams()) {
+  if (webCalendarId !== null) {
+    if (!isDesktop() || !Number.isSafeInteger(webCalendarId) || webCalendarId <= 0) throw new Error('Ungültiger Familien-Webkalender.');
+    query.set('calendarId', String(webCalendarId));
+    path = '/outlook/dashbohub' + path;
+  }
+  return path + (query.size ? '?' + query.toString() : '');
+}
+
+function eventCalendar(event: EventDto) {
+  if (event.source === 'outlook') throw new Error('Dieser Outlook-Termin ist schreibgeschützt.');
+  if (event.source === 'web' && !event.webCalendarId) throw new Error('Der Webkalender dieses Termins ist unbekannt.');
+  return event.source === 'web' ? event.webCalendarId! : null;
+}
+
 export async function createEvent(input: {
   title: string;
   description?: string | null;
@@ -455,12 +480,15 @@ export async function createEvent(input: {
   personId?: number | null;
   personIds?: number[] | null;
   recurrence?: 'weekly' | 'monthly' | null;
-}): Promise<EventDto> {
-  return api<EventDto>('/events', { method: 'POST', body: JSON.stringify(input) });
+  recurrenceInterval?: number;
+  recurrenceUntil?: string | null;
+  recurrenceTimeZone?: string | null;
+}, webCalendarId: number | null): Promise<EventDto> {
+  return api<EventDto>(calendarPath('/events', webCalendarId), { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function updateEvent(
-  id: number,
+  event: EventDto,
   patch: {
     title?: string;
     description?: string | null;
@@ -472,31 +500,38 @@ export async function updateEvent(
     personId?: number | null;
     personIds?: number[] | null;
     recurrence?: 'weekly' | 'monthly' | null;
+    recurrenceInterval?: number;
+    recurrenceUntil?: string | null;
+    recurrenceTimeZone?: string | null;
     scope?: 'series' | 'occurrence';
     occurrenceStartAt?: string;
+    expectedUpdatedAt?: string;
   }
 ): Promise<EventDto> {
-  return api<EventDto>(`/events/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+  const path = patch.expectedUpdatedAt && !isDesktop() ? `/events/confirmed/${event.id}` : `/events/${event.id}`;
+  return api<EventDto>(calendarPath(path, eventCalendar(event)), { method: 'PUT', body: JSON.stringify(patch) });
 }
 
 export async function deleteEvent(
-  id: number,
+  event: EventDto,
   opts?: {
     scope?: 'series' | 'occurrence';
     occurrenceStartAt?: string;
+    expectedUpdatedAt?: string;
   }
 ): Promise<void> {
   const scope = opts?.scope;
   const occurrenceStartAt = opts?.occurrenceStartAt;
   const qs = new URLSearchParams();
   if (scope) qs.set('scope', scope);
+  if (opts?.expectedUpdatedAt) qs.set('expectedUpdatedAt',opts.expectedUpdatedAt);
   if (occurrenceStartAt) qs.set('occurrenceStartAt', occurrenceStartAt);
-  const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  await api<void>(`/events/${id}${suffix}`, { method: 'DELETE' });
+  const path = opts?.expectedUpdatedAt && !isDesktop() ? `/events/confirmed/${event.id}` : `/events/${event.id}`;
+  await api<void>(calendarPath(path, eventCalendar(event), qs), { method: 'DELETE' });
 }
 
-export async function listTags(): Promise<TagDto[]> {
-  return api<TagDto[]>('/tags');
+export async function listTags(webCalendarId: number | null = null): Promise<TagDto[]> {
+  return api<TagDto[]>(calendarPath('/tags', webCalendarId));
 }
 
 export async function createTag(input: { name: string; color: string; sortOrder?: number }): Promise<TagDto> {
@@ -514,8 +549,8 @@ export async function deleteTag(id: number): Promise<void> {
   await api<void>(`/tags/${id}`, { method: 'DELETE' });
 }
 
-export async function listPersons(): Promise<PersonDto[]> {
-  return api<PersonDto[]>('/persons');
+export async function listPersons(webCalendarId: number | null = null): Promise<PersonDto[]> {
+  return api<PersonDto[]>(calendarPath('/persons', webCalendarId));
 }
 
 export async function createPerson(input: { name: string; color: string; sortOrder?: number }): Promise<PersonDto> {
@@ -534,7 +569,7 @@ export async function deletePerson(id: number): Promise<void> {
 }
 
 export type WeatherDto =
-  | { ok: true; temp: number | null; description: string | null; icon: string | null; city: string | null; fetchedAt: string }
+  | { ok: true; stale?: boolean; temp: number | null; description: string | null; icon: string | null; city: string | null; fetchedAt: string }
   | { ok: false; error: string; fetchedAt: string; status?: number };
 
 export async function fetchWeather(): Promise<WeatherDto> {
@@ -550,7 +585,7 @@ export type ForecastDayDto = {
 };
 
 export type ForecastDto =
-  | { ok: true; city: string | null; days: ForecastDayDto[]; fetchedAt: string }
+  | { ok: true; stale?: boolean; city: string | null; days: ForecastDayDto[]; fetchedAt: string }
   | { ok: false; error: string; fetchedAt: string; status?: number };
 
 export async function fetchForecast(): Promise<ForecastDto> {
@@ -685,6 +720,8 @@ export type SettingsDto = {
   recurringSuggestionsBirthdays?: boolean;
   recurringSuggestionsDismissed?: string[];
   backgroundRotateEnabled?: boolean;
+  backgroundLivingFieldEnabled?: boolean;
+  backgroundLivingFieldAppearance?: FieldAppearance | null;
   backgroundRotateImages?: string[];
   weatherLocation?: string | null;
   holidaysEnabled?: boolean;
@@ -747,6 +784,7 @@ export async function deleteBackgroundImage(filename: string): Promise<{ ok: tru
 }
 
 export async function uploadBackground(file: File): Promise<{ filename: string; url: string }> {
+  if (isDesktop()) return uploadDesktopBackground(file);
   const form = new FormData();
   form.append('file', file);
   return apiForm<{ filename: string; url: string }>('/settings/background/upload', form);
@@ -754,6 +792,14 @@ export async function uploadBackground(file: File): Promise<{ filename: string; 
 
 export async function setBackgroundRotateEnabled(enabled: boolean): Promise<{ ok: true }> {
   return api<{ ok: true }>('/settings/background/rotate', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setBackgroundLivingFieldEnabled(enabled: boolean): Promise<{ ok: true }> {
+  return desktopRequest('/settings/background/living-field', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setLivingFieldAppearance(appearance: FieldAppearance): Promise<{ok:true}> {
+  return desktopRequest('/settings/background/living-field/appearance', {method:'POST', body:JSON.stringify({appearance})});
 }
 
 export async function setBackgroundRotateImages(images: string[]): Promise<{ ok: true }> {
@@ -786,6 +832,7 @@ export function uploadBackgroundWithProgress(
   onProgress?: (loadedBytes: number, totalBytes: number) => void
 ): Promise<{ filename: string; url: string }> {
   const token = getToken();
+  if (isDesktop()) return uploadDesktopBackground(file, onProgress);
   const url = `${API_BASE}/settings/background/upload`;
 
   return new Promise((resolve, reject) => {

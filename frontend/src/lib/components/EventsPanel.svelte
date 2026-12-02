@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import type { EventDto, HolidayDto, TagColorKey } from '$lib/api';
   import { fetchEvents, fetchTodos, type TodoItemDto } from '$lib/api';
   import type { DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
@@ -6,17 +6,13 @@
   import { onDestroy } from 'svelte';
   import { formatGermanShortDate, sameDay, startOfDay, endOfDay } from '$lib/date';
 
-  /** Moves the node to document.body so it escapes overflow-hidden / backdrop-filter containing blocks. */
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      }
-    };
-  }
+  import SideSheet from './SideSheet.svelte';
+  import TodoModal from './TodoModal.svelte';
+  import SheetIcon from './SheetIcon.svelte';
+  import VoiceAssistant from './VoiceAssistant.svelte';
 
   export let selectedDate: Date;
+  export let allowVoice = false;
   export let monthAnchor: Date | null = null;
   export let events: EventDto[];
   export let holidays: HolidayDto[] = [];
@@ -29,11 +25,14 @@
   export let tone: 'light' | 'dark' = 'light';
 
   let panelActivated = false;
+  let voiceActive = false;
+  let actionToggle: HTMLButtonElement;
+  let actionGroup: HTMLDivElement;
+  let actionsFocused = false;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  $: actionsExpanded = panelActivated || (allowVoice && voiceActive);
 
-  let editPromptFor: string | null = null;
-  let editPromptTimer: ReturnType<typeof setTimeout> | null = null;
-
+  let selectedTodo: TodoItemDto | null = null;
   let searchOpen = false;
   let searchQuery = '';
   let searchError: string | null = null;
@@ -68,13 +67,40 @@
 
   function activatePanel() {
     panelActivated = true;
+  }
+
+  function closeActions() {
+    if (voiceActive) return;
+    if (actionGroup?.contains(document.activeElement)) actionToggle.focus({preventScroll:true});
+    panelActivated = false;
+  }
+
+  function toggleActions() {
+    if (actionsExpanded) closeActions();
+    else activatePanel();
+  }
+
+  function agendaClick(event: MouseEvent) {
+    if (event.target instanceof Element && !event.target.closest('button, a, input, [data-today-actions]')) toggleActions();
+  }
+
+  function agendaEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !actionsExpanded || voiceActive || document.querySelector('dialog:modal')) return;
+    event.stopPropagation();
+    closeActions();
+    actionToggle.focus({preventScroll:true});
+  }
+
+  function scheduleClose(open: boolean, busy: boolean) {
     if (hideTimer) clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => {
-      if (searchOpen) return;
-      panelActivated = false;
+    hideTimer = null;
+    if (open && !busy) hideTimer = setTimeout(() => {
       hideTimer = null;
+      if (document.querySelector('dialog:modal')) scheduleClose(true, false);
+      else closeActions();
     }, 10_000);
   }
+  $: scheduleClose(panelActivated, voiceActive || actionsFocused || searchOpen);
 
   async function ensureTodosLoaded(force = false) {
     const fresh = !force && todosLoadedAt > 0 && Date.now() - todosLoadedAt < TODOS_INDEX_TTL_MS;
@@ -242,7 +268,7 @@
       ? `${formatDateLabel(event.startAt)} · Ganztägig`
       : formatDateTimeLabel(event.startAt);
     const where = event.location ? ` · ${event.location}` : '';
-    const source = event.source === 'outlook' ? 'Outlook · ' : '';
+    const source = event.source === 'outlook' ? 'Outlook · ' : event.source === 'web' ? 'Familien-Webkalender · ' : '';
     return `${source}${when}${where}`;
   }
 
@@ -355,9 +381,10 @@
     if (item.kind === 'event' && item.event) {
       const start = new Date(item.event.startAt);
       if (!Number.isNaN(start.getTime())) onSelectDate?.(start);
-      if (item.event.source !== 'outlook') onEdit(item.event);
-    } else if (item.kind === 'todo' && item.todo?.dueAt) {
-      const due = new Date(item.todo.dueAt);
+      onEdit(item.event);
+    } else if (item.kind === 'todo' && item.todo) {
+      selectedTodo = item.todo;
+      const due = new Date(item.todo.dueAt ?? '');
       if (!Number.isNaN(due.getTime())) onSelectDate?.(due);
     }
     closeSearch();
@@ -377,36 +404,7 @@
 
   onDestroy(() => {
     if (hideTimer) clearTimeout(hideTimer);
-    if (editPromptTimer) clearTimeout(editPromptTimer);
   });
-
-  function eventKey(eventItem: EventDto) {
-    return eventItem.occurrenceId ?? `${eventItem.id}:${eventItem.startAt}`;
-  }
-
-  function requestEdit(eventItem: EventDto) {
-    if (eventItem.source === 'outlook') {
-      return;
-    }
-    const key = eventKey(eventItem);
-
-    if (editPromptFor === key) {
-      editPromptFor = null;
-      if (editPromptTimer) {
-        clearTimeout(editPromptTimer);
-        editPromptTimer = null;
-      }
-      onEdit(eventItem);
-      return;
-    }
-
-    editPromptFor = key;
-    if (editPromptTimer) clearTimeout(editPromptTimer);
-    editPromptTimer = setTimeout(() => {
-      editPromptFor = null;
-      editPromptTimer = null;
-    }, 3000);
-  }
 
   $: dayStart = startOfDay(selectedDate);
   $: dayEnd = endOfDay(selectedDate);
@@ -510,11 +508,12 @@
   }
 </script>
 
-<svelte:window on:keydown={searchOpen ? onSearchKeydown : undefined} />
+
 
 <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-<div class="h-full flex flex-col min-h-0 px-6 md:px-8 py-3" on:click={activatePanel}>
+<div class="h-full flex flex-col min-h-0 px-6 md:px-8 py-3" on:click={agendaClick} on:keydown={agendaEscape}>
   <div class="flex items-end justify-between gap-6 shrink-0">
+    <div class="agenda-heading">
     <div class="grid">
       {#key header}
         <div
@@ -526,12 +525,22 @@
         </div>
       {/key}
     </div>
+    <button class="agenda-toggle" type="button" bind:this={actionToggle}
+      aria-controls="day-agenda-actions" aria-expanded={actionsExpanded} aria-disabled={allowVoice && voiceActive}
+      aria-label={actionsExpanded ? 'Agenda-Aktionen ausblenden' : 'Agenda-Aktionen einblenden'}
+      title={voiceActive ? 'Die Sprachsteuerung ist aktiv' : actionsExpanded ? 'Aktionen ausblenden' : 'Aktionen einblenden'}
+      on:click|stopPropagation={toggleActions}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+    </button>
+    </div>
 
-    {#if panelActivated}
-      <div class="fixed right-6 bottom-6 z-40 flex flex-col items-center gap-2" in:fly={{ y: 10, duration: 180 }} out:fade={{ duration: 120 }}>
+      <div class="agenda-actions fixed right-6 bottom-6 z-40 grid items-center justify-items-end gap-2" data-today-actions data-expanded={actionsExpanded}
+        id="day-agenda-actions" role="group" aria-label="Agenda-Aktionen" aria-hidden={!actionsExpanded} inert={!actionsExpanded}
+        bind:this={actionGroup} on:focusin={() => actionsFocused = true}
+        on:focusout={(event) => actionsFocused = event.relatedTarget instanceof Node && actionGroup.contains(event.relatedTarget)}>
         <button
           type="button"
-          class="h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
+          class="col-start-2 row-start-1 h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
           aria-label="Suche"
           title="Termine und Todos suchen"
           on:click|stopPropagation={openSearch}
@@ -543,15 +552,16 @@
         </button>
         <button
           type="button"
-          class="h-14 w-14 rounded-2xl bg-white/15 hover:bg-white/20 active:bg-white/25 active:scale-95 backdrop-blur-md text-3xl font-semibold transition-all duration-150"
+          class="col-start-2 row-start-2 dashbo-primary h-14 w-14 rounded-2xl active:scale-95 backdrop-blur-md text-3xl font-semibold transition-all duration-150"
           aria-label="Neuen Termin"
           on:click|stopPropagation={open}
         >
           +
         </button>
+        {#if allowVoice}<div class="col-start-1 row-start-3"><VoiceAssistant bind:active={voiceActive} selectedDay={yyyymmddLocal(selectedDate)} onActivity={activatePanel} /></div>{/if}
         <a
           href="/settings"
-          class="h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
+          class="col-start-2 row-start-3 h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
           aria-label="Settings"
           on:click|stopPropagation
         >
@@ -561,14 +571,13 @@
           </svg>
         </a>
       </div>
-    {/if}
   </div>
 
   <div class="mt-2 flex-1 min-h-0 overflow-hidden">
     <div class="grid h-full">
       {#key selectedDate.toDateString()}
         <div class="col-start-1 row-start-1 h-full" in:fade={{ duration: 180 }} out:fade={{ duration: 160 }}>
-          <div class="h-full overflow-y-auto pr-1">
+          <div class="hover-scroll h-full overflow-y-auto pr-1">
             {#if !hasAnyItems}
               <div class="text-white/60 text-sm">Keine Termine.</div>
             {:else}
@@ -634,8 +643,6 @@
                 {/each}
 
                 {#each dayEvents as e}
-                  {@const k = e.occurrenceId ?? `${e.id}:${e.startAt}`}
-                  {@const isPrompt = editPromptFor === k}
                   {@const isOutlook = e.source === 'outlook'}
                   {@const ps = e.persons && e.persons.length > 0 ? e.persons : e.person ? [e.person] : []}
                   {@const p0 = ps[0]}
@@ -646,9 +653,9 @@
                         ? 'border border-cyan-300/25 bg-cyan-500/10 cursor-default hover:bg-cyan-500/14'
                         : 'hover:bg-white/5 active:bg-white/10'
                     }`}
-                    title={isOutlook ? 'Aus Outlook synchronisiert' : 'Zum Bearbeiten erneut anklicken'}
+                    title={isOutlook ? 'Aus Outlook synchronisiert' : e.source === 'web' ? 'Termin im Familien-Webkalender bearbeiten' : 'Termin bearbeiten'}
                     aria-label={isOutlook ? `${e.title} - Outlook` : e.title}
-                    on:click|stopPropagation={() => requestEdit(e)}
+                    on:click|stopPropagation={() => onEdit(e)}
                     in:fly={{ y: 4, duration: 120 }}
                   >
                     <div
@@ -664,13 +671,7 @@
                       style={e.tag && isHexColor(e.tag.color) ? `background-color: ${e.tag.color}` : ''}
                     ></div>
                     <div class="min-w-0 relative">
-                      {#if isPrompt}
-                        <div class="absolute left-0 top-0 z-10" in:fly={{ y: -4, duration: 140 }} out:fade={{ duration: 100 }}>
-                          <div class="px-3 py-1.5 rounded-xl bg-black/70 backdrop-blur-md text-sm font-semibold">Bearbeiten?</div>
-                        </div>
-                      {/if}
-
-                      <div class={isPrompt ? 'blur-sm' : ''}>
+                      <div>
                         <div class="flex items-center gap-1.5 min-w-0">
                           <span class="text-base md:text-lg font-semibold leading-tight truncate">{e.title}</span>
                           {#if isOutlook}
@@ -716,116 +717,51 @@
 </div>
 
 {#if searchOpen}
-  <div class="fixed inset-0 z-[130]" use:portal>
-    <button
-      type="button"
-      class="absolute inset-0 bg-black/65 backdrop-blur-sm"
-      aria-label="Suche schließen"
-      on:click={closeSearch}
-      transition:fade={{ duration: 180 }}
-    ></button>
-
-    <!-- Bottom-anchored search bar with results floating above -->
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <div class="absolute inset-0 flex flex-col items-center justify-end px-4 md:px-12 lg:px-24 pb-6 pt-6" in:fly={{ y: 24, duration: 220 }} out:fade={{ duration: 140 }} on:click={closeSearch}>
-      <div class="max-w-4xl w-full flex flex-col items-stretch min-h-0" on:click|stopPropagation>
-        <!-- Results above search bar -->
-        {#if searchBusy || searchError || searchTokens.length > 0}
-          <div class={`mb-2 rounded-2xl border shadow-2xl min-h-0 overflow-y-auto ${tone === 'dark' ? 'border-zinc-300 bg-white shadow-zinc-400/40' : 'border-white/25 bg-zinc-950/92 backdrop-blur-2xl shadow-black/60'}`}>
-            <div class="p-3 md:p-4">
-              {#if searchBusy}
-                <div class={`text-sm px-2 py-2 ${tone === 'dark' ? 'text-zinc-500' : 'text-white/55'}`}>Lade Suche…</div>
-              {/if}
-
-              {#if searchError}
-                <div class="text-sm text-rose-300 px-2 py-2">{searchError}</div>
-              {/if}
-
-              {#if searchTokens.length > 0 && searchResults.length === 0 && !searchBusy}
-                <div class={`text-sm px-2 py-2 ${tone === 'dark' ? 'text-zinc-500' : 'text-white/45'}`}>Keine Treffer für „{searchQuery.trim()}".</div>
-              {:else if searchResults.length > 0}
-                <div class="space-y-1">
-                  {#each searchResults as item (item.key)}
-                    {@const isOutlookResult = item.event?.source === 'outlook'}
-                    <button
-                      type="button"
-                      class={`w-full text-left rounded-xl px-3 py-2.5 transition ${tone === 'dark' ? 'hover:bg-zinc-100 active:bg-zinc-200' : 'hover:bg-white/10 active:bg-white/14'}`}
-                      title={isOutlookResult ? 'Outlook' : undefined}
-                      on:click={() => onSelectSearchResult(item)}
-                    >
-                      <div class="flex items-start gap-3">
-                        <div class="mt-1 h-2.5 w-2.5 rounded-full shrink-0 {item.kind === 'event' ? 'bg-cyan-400' : 'bg-emerald-400'}"></div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-2 min-w-0">
-                            <div class={`font-semibold truncate ${tone === 'dark' ? 'text-zinc-900' : 'text-white'}`}>{item.title}</div>
-                            <span class={`text-[10px] uppercase tracking-wide rounded-full px-2 py-0.5 border shrink-0 ${tone === 'dark' ? 'border-zinc-300 text-zinc-500' : 'border-white/20 text-white/65'}`}>
-                              {item.kind === 'event' ? 'Termin' : 'Todo'}
-                            </span>
-                            {#if isOutlookResult}
-                              <span class="text-[10px] uppercase tracking-wide rounded-full px-2 py-0.5 border border-cyan-300/35 bg-cyan-400/10 text-cyan-200/90 shrink-0">Outlook</span>
-                            {/if}
-                          </div>
-                          {#if item.subtitle}
-                            <div class={`text-xs mt-0.5 line-clamp-1 ${tone === 'dark' ? 'text-zinc-500' : 'text-white/55'}`}>{item.subtitle}</div>
-                          {/if}
-                          <div class={`text-[11px] mt-0.5 ${tone === 'dark' ? 'text-zinc-400' : 'text-white/40'}`}>{item.meta}</div>
-                        </div>
-                      </div>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          </div>
-        {/if}
-
-        <!-- Search input bar (always at bottom) -->
-        <div class={`rounded-2xl border shadow-2xl px-4 py-3 flex items-center gap-3 ${tone === 'dark' ? 'border-zinc-300 bg-white shadow-zinc-400/40' : 'border-white/25 bg-zinc-950/92 backdrop-blur-2xl shadow-black/60'}`}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class={`shrink-0 ${tone === 'dark' ? 'text-zinc-400' : 'text-white/55'}`}>
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <div class={`shrink-0 rounded-xl p-1 flex items-center gap-1 ${tone === 'dark' ? 'bg-zinc-100 text-zinc-500' : 'bg-white/8 text-white/55'}`} role="group" aria-label="Suchbereich">
-            <button
-              type="button"
-              class={`h-8 rounded-lg px-3 text-xs font-semibold transition ${searchScope === 'global' ? tone === 'dark' ? 'bg-white text-zinc-950 shadow-sm' : 'bg-white/18 text-white' : tone === 'dark' ? 'hover:bg-white/70 hover:text-zinc-800' : 'hover:bg-white/10 hover:text-white/85'}`}
-              aria-pressed={searchScope === 'global'}
-              title="Global suchen"
-              on:click={() => setSearchScope('global')}
-            >
-              Global
-            </button>
-            <button
-              type="button"
-              class={`h-8 rounded-lg px-3 text-xs font-semibold transition ${searchScope === 'month' ? tone === 'dark' ? 'bg-white text-zinc-950 shadow-sm' : 'bg-white/18 text-white' : tone === 'dark' ? 'hover:bg-white/70 hover:text-zinc-800' : 'hover:bg-white/10 hover:text-white/85'}`}
-              aria-pressed={searchScope === 'month'}
-              title="Nur im aktuellen Monat suchen"
-              on:click={() => setSearchScope('month')}
-            >
-              Monat
-            </button>
-          </div>
-          <input
-            bind:this={searchInputEl}
-            bind:value={searchQuery}
-            type="text"
-            class={`w-full bg-transparent outline-none text-lg md:text-xl ${tone === 'dark' ? 'text-zinc-900 placeholder:text-zinc-400' : 'text-white placeholder:text-white/35'}`}
-            placeholder="Termine und Todos durchsuchen…"
-            aria-label="Suche nach Terminen und Todos"
-          />
-          <button
-            type="button"
-            class={`h-9 w-9 rounded-lg grid place-items-center transition ${tone === 'dark' ? 'bg-zinc-100 hover:bg-zinc-200 text-zinc-500 hover:text-zinc-800' : 'bg-white/10 hover:bg-white/16 text-white/65 hover:text-white/90'}`}
-            aria-label="Suche schließen"
-            on:click={closeSearch}
-          >
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
+  <SideSheet title="Termine und Aufgaben suchen" icon="search" onClose={closeSearch} {tone}>
+    <div class="sheet-form">
+      <label><span class="sheet-label">Suchbegriff</span>
+        <input type="search" class="w-full px-3" bind:this={searchInputEl} bind:value={searchQuery} on:keydown={onSearchKeydown} data-sheet-focus placeholder="Titel, Person, Ort …" />
+      </label>
+      <div role="group" aria-label="Suchbereich" class="flex gap-2">
+        {#each ['global', 'month'] as scope}
+          <button type="button" class="rounded-control border px-3 py-1.5 text-sm {scope === searchScope ? 'border-emerald-300/50 bg-emerald-300/10 text-emerald-200' : 'border-white/15 text-white/65'}" aria-pressed={searchScope === scope} on:click={() => setSearchScope(scope === 'global' ? 'global' : 'month')}>{scope === 'global' ? 'Alle Termine' : 'Aktueller Monat'}</button>
+        {/each}
+      </div>
+      {#if searchBusy}<p class="text-sm text-white/60" role="status">Suche wird geladen…</p>{/if}
+      {#if searchError}<p class="text-sm text-rose-300" role="alert">{searchError}</p>{/if}
+      {#if searchTokens.length && !searchResults.length && !searchBusy}<p class="text-sm text-white/60">Keine Treffer für „{searchQuery.trim()}“.</p>{/if}
+      <div class="grid gap-1">
+        {#each searchResults as item (item.key)}
+          <button type="button" class="flex items-start gap-3 text-left rounded-xl px-2 py-3 hover:bg-white/10" on:click={() => onSelectSearchResult(item)}>
+            <span class="mt-0.5 text-emerald-200"><SheetIcon name={item.kind === 'event' ? 'calendar' : 'task'} size={18}/></span>
+            <span class="min-w-0"><span class="block font-medium break-words">{item.title}</span>
+              {#if item.subtitle}<span class="block text-xs text-white/65 line-clamp-2">{item.subtitle}</span>{/if}
+              <span class="block text-xs text-white/50">{item.meta}</span>
+            </span>
           </button>
-        </div>
+        {/each}
       </div>
     </div>
-  </div>
+  </SideSheet>
 {/if}
+{#if selectedTodo}
+  <TodoModal open mode="edit" item={selectedTodo} {tone} onClose={() => selectedTodo = null} onSaved={() => {void ensureTodosLoaded(true); window.dispatchEvent(new CustomEvent('todos-changed'));}} />
+{/if}
+
+<style>
+  .agenda-heading { display:flex; align-items:center; gap:2px; }
+  .agenda-toggle { display:grid; place-items:center; width:44px; height:44px; padding:0; border-radius:50%; color:inherit; touch-action:manipulation; }
+  .agenda-toggle svg { width:25px; height:25px; padding:2px; border-radius:50%; background:color-mix(in srgb,currentColor 10%,transparent); opacity:.78; transition:transform 180ms ease, opacity 150ms ease; }
+  .agenda-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+  .agenda-toggle[aria-disabled=true] svg { opacity:.42; }
+  .agenda-toggle:not([aria-disabled=true]):hover svg, .agenda-toggle:focus-visible svg { opacity:1; }
+  .agenda-toggle:focus-visible { outline:2px solid currentColor; outline-offset:-4px; }
+  .agenda-actions { opacity:0; visibility:hidden; transform:translateY(6px); pointer-events:none; transition:opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms; }
+  .agenda-actions[data-expanded=true] { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+  .agenda-actions[data-expanded=true] > button,
+  .agenda-actions[data-expanded=true] > a,
+  .agenda-actions[data-expanded=true] > div { pointer-events:auto; }
+  @media (prefers-reduced-motion: reduce) {
+    .agenda-actions, .agenda-actions[data-expanded=true], .agenda-toggle svg { transform:none; transition:none; }
+  }
+</style>

@@ -20,7 +20,7 @@
       <div
         class="rounded-lg px-2 py-1.5 text-[10px] transition-all duration-150 {weatherEnabled
           ? 'bg-white/15 text-white/90'
-          : 'bg-white/5 text-white/30'} {highlightWidget === 'weather' ? 'ring-2 ring-cyan-400/60' : ''}"
+          : 'bg-white/5 text-white/30'} {highlightWidget === 'weather' ? 'ring-2 dashbo-preview-ring' : ''}"
       >
         <div class="flex items-center gap-1.5">
           <span class="text-sm">☀</span>
@@ -32,7 +32,7 @@
       <div
         class="rounded-lg px-2 py-1.5 text-[10px] transition-all duration-150 {todoEnabled
           ? 'bg-white/15 text-white/90'
-          : 'bg-white/5 text-white/30'} {highlightWidget === 'todo' ? 'ring-2 ring-cyan-400/60' : ''}"
+          : 'bg-white/5 text-white/30'} {highlightWidget === 'todo' ? 'ring-2 dashbo-preview-ring' : ''}"
       >
         <div class="flex items-center gap-1.5">
           <span class="text-sm">☑</span>
@@ -44,7 +44,7 @@
       <div
         class="rounded-lg px-2 py-1.5 text-[10px] transition-all duration-150 {newsEnabled
           ? 'bg-white/15 text-white/90'
-          : 'bg-white/5 text-white/30'} {highlightWidget === 'news' ? 'ring-2 ring-cyan-400/60' : ''}"
+          : 'bg-white/5 text-white/30'} {highlightWidget === 'news' ? 'ring-2 dashbo-preview-ring' : ''}"
       >
         <div class="flex items-center gap-1.5">
           <span class="text-sm">📰</span>
@@ -56,7 +56,7 @@
       <div
         class="rounded-lg px-2 py-1.5 text-[10px] transition-all duration-150 {scribbleEnabled
           ? 'bg-white/15 text-white/90'
-          : 'bg-white/5 text-white/30'} {highlightWidget === 'scribble' ? 'ring-2 ring-cyan-400/60' : ''}"
+          : 'bg-white/5 text-white/30'} {highlightWidget === 'scribble' ? 'ring-2 dashbo-preview-ring' : ''}"
       >
         <div class="flex items-center gap-1.5">
           <span class="text-sm">✏️</span>
@@ -68,7 +68,7 @@
       <div
         class="rounded-lg px-2 py-1.5 text-[10px] transition-all duration-150 {musicEnabled
           ? 'bg-white/15 text-white/90'
-          : 'bg-white/5 text-white/30'} {highlightWidget === 'music' ? 'ring-2 ring-cyan-400/60' : ''}"
+          : 'bg-white/5 text-white/30'} {highlightWidget === 'music' ? 'ring-2 dashbo-preview-ring' : ''}"
       >
         <div class="flex items-center gap-1.5">
           <span class="text-sm">🎵</span>
@@ -79,7 +79,7 @@
       <!-- Uhr (immer aktiv) -->
       <div
         class="mt-auto rounded-lg px-2 py-1.5 text-[10px] bg-white/15 text-white/90 {highlightWidget === 'clock'
-          ? 'ring-2 ring-cyan-400/60'
+          ? 'ring-2 dashbo-preview-ring'
           : ''}"
       >
         <div class="flex items-center gap-1.5">
@@ -92,7 +92,7 @@
     <!-- Rechte Seite: Kalender -->
       <div
         class="flex-1 rounded-lg bg-white/10 flex items-center justify-center transition-all duration-150 {highlightWidget === 'dashboard' || highlightWidget === 'calendar'
-          ? 'ring-2 ring-cyan-400/60'
+          ? 'ring-2 dashbo-preview-ring'
           : ''}"
       >
       <div class="text-center">

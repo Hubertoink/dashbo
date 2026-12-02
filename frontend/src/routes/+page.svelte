@@ -1,17 +1,26 @@
 <script lang="ts">
+  import { isDesktop } from '$lib/desktop';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { fade, fly, slide } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import Clock from '$lib/components/Clock.svelte';
   import WeatherWidget from '$lib/components/WeatherWidget.svelte';
+  import DashboardWidgetDeck from '$lib/components/DashboardWidgetDeck.svelte';
   import TodoWidget from '$lib/components/TodoWidget.svelte';
   import ZeitNewsWidget from '$lib/components/ZeitNewsWidget.svelte';
   import ForecastWidget from '$lib/components/ForecastWidget.svelte';
+  import DesktopMusicWidget from '$lib/components/DesktopMusicWidget.svelte';
   import MusicWidget from '$lib/components/MusicWidget.svelte';
+  import LivingFieldProperties from '$lib/components/settings/LivingFieldProperties.svelte';
+  import { fieldAppearance, fieldTextTone, type FieldAppearance } from '$lib/livingField/appearance';
+  import { setLivingFieldAppearance } from '$lib/api';
+  import { DEFAULT_BACKGROUND, pickPlannerBackground, rotatingPhotos } from '$lib/planner/preferences';
+  import DashboardBackground from '$lib/components/DashboardBackground.svelte';
   import ScribbleWidget from '$lib/components/ScribbleWidget.svelte';
   import CalendarMonth, { type DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
   import WeekView from '$lib/components/WeekView.svelte';
   import WeekPlanner from '$lib/components/WeekPlanner.svelte';
+  import ReadOnlyEventSheet from '$lib/components/ReadOnlyEventSheet.svelte';
   import EventsPanel from '$lib/components/EventsPanel.svelte';
   import AddEventModal from '$lib/components/AddEventModal.svelte';
   import HueControlModal from '$lib/components/HueControlModal.svelte';
@@ -49,11 +58,13 @@
   let selectedDate = new Date();
   let monthAnchor = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
   let events: EventDto[] = [];
-  let backgroundUrl = '/background.jpg';
-  let uploadedBackgroundUrls: string[] = [];
-  let bgIndex = 0;
-  const BG_ROTATE_MS = 10 * 60 * 1000;
-  let bgRotateInterval: ReturnType<typeof setInterval> | null = null;
+  let backgroundUrl = DEFAULT_BACKGROUND;
+  let displayedPhoto = DEFAULT_BACKGROUND;
+  let backgroundLivingFieldEnabled = false;
+  let appearance = fieldAppearance();
+  let photoRotation: string[] = [];
+  let editField = false;
+  let photoTone: 'light'|'dark' = 'light';
   let viewMode: 'month' | 'week' = 'month';
   let tone: 'light' | 'dark' = 'light';
 
@@ -177,11 +188,9 @@
     }, 30_000);
   }
 
-  // Track which widget is expanded in the dashboard sidebar (null = none)
-  let expandedWidget: 'todo' | 'news' | 'scribble' | null = null;
 
   // Count active widgets in sidebar to enable compact mode when > 3
-  $: musicWidgetVisible = musicWidgetEnabled && (Boolean($heosPlaybackStatus?.isActive) || Boolean($spotifyPlaybackStatus?.enabled && $spotifyPlaybackStatus?.active));
+  $: musicWidgetVisible = musicWidgetEnabled && (isDesktop() || Boolean($heosPlaybackStatus?.isActive) || Boolean($spotifyPlaybackStatus?.enabled && $spotifyPlaybackStatus?.active));
   $: activeWidgetCount = [
     todoEnabled,
     newsEnabled,
@@ -220,7 +229,7 @@
   }
 
   function loadNewsFromCache(): boolean {
-    if (typeof localStorage === 'undefined') return false;
+    if (isDesktop() || typeof localStorage === 'undefined') return false;
     try {
       const raw = localStorage.getItem(NEWS_CACHE_KEY);
       if (!raw) return false;
@@ -243,7 +252,7 @@
       standbyNewsItems = (r.items ?? []).slice(0, 8);
       recomputeStandbyNewsMultiSource(standbyNewsItems);
 
-      if (typeof localStorage !== 'undefined') {
+      if (!isDesktop() && typeof localStorage !== 'undefined') {
         try {
           localStorage.setItem(NEWS_CACHE_KEY, JSON.stringify({ at: Date.now(), items: standbyNewsItems }));
         } catch {
@@ -335,7 +344,7 @@
 
   function loadLocalWidgetToggles() {
     try {
-      musicWidgetEnabled = getEdgePlayerWidgetEnabledFromStorage();
+      musicWidgetEnabled = isDesktop() ? localStorage.getItem('dashbo_muso_enabled') !== '0' : getEdgePlayerWidgetEnabledFromStorage();
       dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
       dashboardTextStyle = getDashboardTextStyleFromStorage();
       dashboardBgDimming = getDashboardBgDimmingFromStorage();
@@ -387,6 +396,7 @@
     allDay?: boolean;
     startTime?: string;
     endTime?: string;
+    webCalendarId?: number;
     tagId?: number | null;
     personIds?: number[];
   } | null = null;
@@ -432,6 +442,7 @@
       allDay: Boolean(s.allDay),
       startTime: s.startTime,
       endTime: s.endTime,
+      webCalendarId: s.webCalendarId,
       tagId: s.tag?.id ?? null,
       personIds: ps.map((p) => p.id)
     };
@@ -450,8 +461,12 @@
     plannerOpen = false;
   }
 
+  let readOnlyEvent: EventDto | null = null;
   function openEditEventModal(e: EventDto) {
-    if (e.source === 'outlook') return;
+    if (e.source === 'outlook') {
+      readOnlyEvent = e;
+      return;
+    }
 
     // For recurring events, ask whether to edit series or occurrence.
     if (e.recurrence?.freq) {
@@ -668,12 +683,6 @@
     return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
   }
 
-  function fmtFullDate(d: Date) {
-    return d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-  }
-
-  $: todayFullDate = fmtFullDate(new Date());
-
   function fmtTime(iso: string) {
     const d = new Date(iso);
     return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -758,7 +767,6 @@
     if (standbyRotateInterval) clearInterval(standbyRotateInterval);
     if (standbyNewsRotateInterval) clearInterval(standbyNewsRotateInterval);
     if (standbyNewsRefreshInterval) clearInterval(standbyNewsRefreshInterval);
-    if (bgRotateInterval) clearInterval(bgRotateInterval);
     if (dataRefreshInterval) clearInterval(dataRefreshInterval);
   });
 
@@ -822,9 +830,16 @@
     }
   }
 
-  async function applyBackground(nextUrl: string) {
-    backgroundUrl = nextUrl;
-    tone = await computeToneFromImage(nextUrl);
+  $: tone = backgroundLivingFieldEnabled && !appearance.overlay ? fieldTextTone(appearance.base) : photoTone;
+  async function photoChanged(url:string) {
+    displayedPhoto = url;
+    const sampledTone = await computeToneFromImage(url);
+    if (displayedPhoto === url) photoTone = sampledTone;
+  }
+  async function saveField(value: FieldAppearance) {
+    await setLivingFieldAppearance(value);
+    appearance = value;
+    editField = false;
   }
 
   async function loadEvents(opts?: { includeHolidays?: boolean }) {
@@ -945,6 +960,7 @@
           allDay: false,
           startTime: suggestion.startTime,
           endTime: suggestion.endTime ?? undefined,
+          webCalendarId: suggestion.sample.webCalendarId,
           tag: suggestion.sample.tag,
           person: suggestion.sample.person,
           persons: suggestion.sample.persons,
@@ -1003,6 +1019,7 @@
               location: e.location ?? null,
               date: new Date(day),
               allDay: true,
+              webCalendarId: e.webCalendarId,
               tag: e.tag,
               person: e.person,
               persons: e.persons,
@@ -1053,6 +1070,12 @@
   }
 
   onMount(() => {
+    const refresh = () => { void loadEvents({ includeHolidays: false }); };
+    window.addEventListener('dashbo:calendar-created', refresh);
+    return () => window.removeEventListener('dashbo:calendar-created', refresh);
+  });
+
+  onMount(() => {
     void (async () => {
       if (!(await resolveStoredUser())) {
         await goto(getLoginRedirectPath('/'));
@@ -1076,6 +1099,8 @@
       startRefreshInterval();
       try {
         const s = await fetchSettings();
+        backgroundLivingFieldEnabled = isDesktop() && s.backgroundLivingFieldEnabled === true;
+        appearance = fieldAppearance(s.backgroundLivingFieldAppearance);
         clockStyle = normalizeClockStyle((s as any)?.clockStyle);
         hueEnabled = Boolean((s as any)?.hueEnabled);
 
@@ -1101,50 +1126,8 @@
           startRefreshInterval();
         }
 
-        const uploaded = (s.images ?? []).map((img: string) => `/api/media/${img}`);
-        const rotateSubset = Array.isArray((s as any)?.backgroundRotateImages)
-          ? ((s as any).backgroundRotateImages as string[]).map((img) => `/api/media/${img}`).filter((u) => uploaded.includes(u))
-          : [];
-
-        uploadedBackgroundUrls = uploaded;
-
-        if (bgRotateInterval) {
-          clearInterval(bgRotateInterval);
-          bgRotateInterval = null;
-        }
-
-        const rotateEnabled = Boolean(s.backgroundRotateEnabled);
-
-        if (uploadedBackgroundUrls.length > 0) {
-          const rotateCandidates = rotateEnabled && rotateSubset.length > 0 ? rotateSubset : uploadedBackgroundUrls;
-          if (rotateEnabled) {
-            // Rotation enabled: start on a random uploaded image.
-            bgIndex = Math.floor(Math.random() * rotateCandidates.length);
-            await applyBackground(rotateCandidates[bgIndex] ?? '/background.jpg');
-
-            if (rotateCandidates.length > 1) {
-              bgRotateInterval = setInterval(() => {
-                // pick a random next index (avoid immediate repeat when possible)
-                const max = rotateCandidates.length;
-                let nextIndex = Math.floor(Math.random() * max);
-                if (max > 1 && nextIndex === bgIndex) nextIndex = (nextIndex + 1) % max;
-                bgIndex = nextIndex;
-                const next = rotateCandidates[bgIndex];
-                if (next) void applyBackground(next);
-              }, BG_ROTATE_MS);
-            }
-          } else {
-            // Rotation disabled: keep chosen background (if any).
-            const preferred = s.background ? `/api/media/${s.background}` : null;
-            const preferredIndex = preferred ? uploadedBackgroundUrls.indexOf(preferred) : -1;
-            bgIndex = preferredIndex >= 0 ? preferredIndex : 0;
-            await applyBackground(uploadedBackgroundUrls[bgIndex] ?? '/background.jpg');
-          }
-        } else if (s.backgroundUrl) {
-          await applyBackground(`/api${s.backgroundUrl}`);
-        } else if (staticImages.length > 0) {
-          await applyBackground(staticImages[Math.floor(Math.random() * staticImages.length)]);
-        }
+        backgroundUrl = pickPlannerBackground(s, staticImages[Math.floor(Math.random()*staticImages.length)] ?? DEFAULT_BACKGROUND);
+        photoRotation = rotatingPhotos(s);
 
         const nextHolidaysEnabled = Boolean(s.holidaysEnabled);
         const holidaysChanged = nextHolidaysEnabled !== holidaysEnabled;
@@ -1179,7 +1162,7 @@
         if (hueEnabled) void loadHueLights();
       } catch {
         // ignore
-        if (staticImages.length > 0) await applyBackground(staticImages[Math.floor(Math.random() * staticImages.length)]);
+        if (staticImages.length) backgroundUrl = staticImages[Math.floor(Math.random()*staticImages.length)];
       }
     })();
 
@@ -1200,17 +1183,23 @@
   });
 </script>
 
-<!-- Capture ensures clicks still exit even if inner components stopPropagation -->
-<svelte:window on:click|capture={() => ((standbyMode || upcomingMode) ? exitStandby() : undefined)} />
+<svelte:window on:click|capture={(event) => {
+  if (backgroundLivingFieldEnabled && !standbyMode && !upcomingMode && !plannerOpen && !editField && event.target instanceof Element && event.target.matches('[data-field-surface]')) {
+    editField = true;
+    return;
+  }
+  if ((standbyMode || upcomingMode) && !(event.target instanceof Element && event.target.closest('[data-muso-widget]'))) exitStandby();
+}} />
 
-<div class="h-screen overflow-hidden relative bg-black">
-  <div class="absolute inset-0 overflow-hidden">
-    <div
-      class="kenburns absolute inset-0"
-      style={`background-image: ${bgOverlay}, url('${backgroundUrl}'); background-size: cover; background-position: center; filter: ${bgFilter};`}
-    ></div>
-  </div>
+<div class="h-screen overflow-hidden relative bg-black" class:living-field-active={backgroundLivingFieldEnabled && tone === 'dark'}>
+  <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} onPhotoChanged={photoChanged} overlay={bgOverlay} filter={bgFilter} animatePhoto />
 
+  {#if editField}
+    <LivingFieldProperties {appearance} imageUrl={appearance.overlay ? displayedPhoto : (photoRotation[0] ?? backgroundUrl)} onClose={() => editField = false} onSave={saveField} />
+  {/if}
+  {#if backgroundLivingFieldEnabled && !standbyMode && !upcomingMode && !plannerOpen}
+    <button class="field-shortcut" type="button" on:click={() => editField = true}>Living Field anpassen</button>
+  {/if}
   {#if standbyOverlayVisible}
     <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
     <div
@@ -1223,15 +1212,15 @@
     ></div>
   {/if}
 
-  <div class={`relative z-10 flex h-screen overflow-hidden items-stretch ${tone === 'dark' ? 'dashboard-tone-dark text-zinc-900' : 'dashboard-tone-light text-white'}`}>
+  <div data-field-surface class={`relative z-10 flex h-screen overflow-hidden items-stretch ${tone === 'dark' ? 'dashboard-tone-dark text-zinc-900' : 'dashboard-tone-light text-white'}`}>
     <!-- Left: weather + ToDo + clock -->
     {#if !upcomingMode}
-      <div class="w-[30%] lg:w-[34%] min-w-[260px] lg:min-w-[320px] hidden md:flex flex-col p-4 lg:p-6 xl:p-10 h-screen">
+      <div data-field-surface class="w-[30%] lg:w-[34%] min-w-[260px] lg:min-w-[320px] hidden md:flex flex-col p-4 lg:p-6 xl:p-10 h-screen">
         <div class="text-white flex items-start justify-between gap-3">
           <WeatherWidget {tone} />
-          {#if musicWidgetEnabled || hueEnabled}
+          {#if (musicWidgetEnabled && !isDesktop()) || hueEnabled}
             <div class="mt-1 flex shrink-0 items-center gap-2">
-              {#if musicWidgetEnabled}
+              {#if musicWidgetEnabled && !isDesktop()}
                 <MusicWidget {tone} variant="launcher" />
               {/if}
               {#if hueEnabled}
@@ -1255,47 +1244,37 @@
           {/if}
         </div>
 
-        {#if expandedWidget === 'todo'}
-          <!-- Expanded To-Do takes all space between weather and clock -->
-          <div class="mt-4 lg:mt-6 pb-6 lg:pb-8 text-white flex-1 flex flex-col min-h-0" transition:slide={{ duration: 300 }}>
-            <TodoWidget expanded={true} onToggleExpand={() => expandedWidget = null} />
-          </div>
-        {:else if expandedWidget === 'news'}
-          <!-- Expanded News takes all space between weather and clock -->
-            <div class="mt-4 lg:mt-6 pb-6 lg:pb-8 text-white flex-1 flex flex-col min-h-0" transition:slide={{ duration: 300 }}>
-              <ZeitNewsWidget expanded={true} {tone} linkTarget={newsLinkTarget} onToggleExpand={() => expandedWidget = null} />
-          </div>
-        {:else if expandedWidget === 'scribble'}
-          <!-- Expanded Scribble takes all space between weather and clock -->
-          <div class="mt-4 lg:mt-6 pb-6 lg:pb-8 text-white flex-1 flex flex-col min-h-0" transition:slide={{ duration: 300 }}>
-            <ScribbleWidget expanded={true} rotationSeconds={scribbleStandbySeconds} onToggleExpand={() => expandedWidget = null} />
-          </div>
-        {:else}
-          <!-- Normal layout with all widgets -->
+        <DashboardWidgetDeck available={{todo:todoEnabled, news:newsEnabled, scribble:scribbleEnabled}} let:expanded let:content let:toggle>
           {#if todoEnabled}
-            <div class="mt-4 lg:mt-6 {compactWidgets ? 'pb-3 lg:pb-4' : 'pb-6 lg:pb-8'} text-white" transition:slide={{ duration: 300 }}>
-              <TodoWidget compact={compactWidgets} onToggleExpand={() => expandedWidget = 'todo'} />
+            <div data-dashboard-widget="todo" class:full={expanded === 'todo'} class:showing={content === 'todo'} inert={expanded !== null && expanded !== 'todo'}>
+              <div class="widget-surface pt-4 lg:pt-6 {compactWidgets ? 'pb-3 lg:pb-4' : 'pb-6 lg:pb-8'} text-white">
+                <TodoWidget compact={compactWidgets} expanded={expanded === 'todo'} detailed={content === 'todo'} onToggleExpand={() => toggle('todo')} />
+              </div>
             </div>
           {/if}
-
           {#if newsEnabled}
-            <div class="mt-2 {compactWidgets ? 'pb-3 lg:pb-4' : 'pb-6 lg:pb-8'} text-white" transition:slide={{ duration: 300 }}>
-              <ZeitNewsWidget compact={compactWidgets} {tone} linkTarget={newsLinkTarget} onToggleExpand={() => expandedWidget = 'news'} />
+            <div data-dashboard-widget="news" class:full={expanded === 'news'} class:showing={content === 'news'} inert={expanded !== null && expanded !== 'news'}>
+              <div class="widget-surface pt-2 {compactWidgets ? 'pb-3 lg:pb-4' : 'pb-6 lg:pb-8'} text-white">
+                <ZeitNewsWidget compact={compactWidgets} expanded={expanded === 'news'} {tone} linkTarget={newsLinkTarget} onToggleExpand={() => toggle('news')} />
+              </div>
             </div>
           {/if}
-
           {#if scribbleEnabled}
-            <div class="mt-2 {compactWidgets ? 'pb-2 lg:pb-3' : 'pb-4 lg:pb-6'} text-white" transition:slide={{ duration: 300 }}>
-              <ScribbleWidget compact={compactWidgets} rotationSeconds={scribbleStandbySeconds} onToggleExpand={() => expandedWidget = 'scribble'} />
+            <div data-dashboard-widget="scribble" class:full={expanded === 'scribble'} class:showing={content === 'scribble'} inert={expanded !== null && expanded !== 'scribble'}>
+              <div class="widget-surface pt-2 {compactWidgets ? 'pb-2 lg:pb-3' : 'pb-4 lg:pb-6'} text-white">
+                <ScribbleWidget compact={compactWidgets} expanded={expanded === 'scribble'} detailed={content === 'scribble'} visible={expanded === null || expanded === 'scribble'}
+                  rotationSeconds={scribbleStandbySeconds} onToggleExpand={() => toggle('scribble')} />
+              </div>
             </div>
           {/if}
-
           {#if musicWidgetVisible}
-            <div class="mt-2 pb-4 text-white" transition:slide={{ duration: 300 }}>
-              <MusicWidget {tone} />
+            <div data-dashboard-widget="music" inert={expanded !== null}>
+              <div class="widget-surface pt-2 pb-4 text-white">
+                {#if isDesktop()}<DesktopMusicWidget />{:else}<MusicWidget {tone} />{/if}
+              </div>
             </div>
           {/if}
-        {/if}
+        </DashboardWidgetDeck>
 
         {#if standbyMode && musicWidgetEnabled && $heosPlaybackStatus.isExternal}
           <div class="standby-music mt-2 pb-4 text-white">
@@ -1316,254 +1295,268 @@
           </div>
         {/if}
 
-        <div class="mt-auto pb-2">
+        <div class="shrink-0 pb-2" data-sidebar-clock>
           <div class={tone === 'dark' ? 'text-zinc-900' : 'text-white'}><Clock {tone} style={clockStyle} /></div>
         </div>
       </div>
     {/if}
 
     <!-- Right: calendar + events OR standby -->
-    <div class="flex-1 h-screen overflow-hidden">
-      {#if standbyMode}
-        <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-        <!-- Standby screen (click anywhere to exit) -->
-        <div class="h-screen overflow-hidden">
-          <div class="h-full flex" on:click|stopPropagation={exitStandby}>
-            <div class="hidden md:flex w-[38%] min-w-[320px] flex-col p-8 h-full">
-              <!-- Top row: Weather + Todo side by side -->
-              <div class="flex gap-6">
-                <div class="w-36 shrink-0 text-white">
-                  <ForecastWidget compact={true} />
-                </div>
-                {#if todoEnabled}
-                  <div class="flex-1 min-w-0 text-white">
-                    <TodoWidget variant="plain" showAddButton={false} compact={true} />
-                  </div>
-                {/if}
+    <div class="relative flex-1 h-screen overflow-hidden">
+      {#if standbyMode || upcomingMode}
+        <div class="standby-layout" in:fly={{ x: standbyMode ? 0 : 120, duration: standbyMode ? 0 : 220 }}>
+          <div class="standby-widgets hover-scroll">
+            <div class="standby-weather-tasks">
+              <div class="min-w-0 text-white">
+                <ForecastWidget compact standby />
               </div>
-
-              {#if scribbleEnabled}
-                <div class="text-white mt-5 mb-4">
-                  {#if standbyScribbles.length > 0}
-                    <!-- Grid container for crossfade without layout jump -->
-                    <div class="grid place-items-start" style="grid-template-areas: 'stack';">
-                      {#key standbyScribbles[standbyScribbleIndex]?.id}
-                        <div
-                          class="{scribblePaperLook ? 'scribble-paper-bg' : 'bg-white/5 backdrop-blur-md'} rounded-2xl p-2 shadow-lg inline-flex flex-col items-center justify-self-start"
-                          style="grid-area: stack;"
-                          in:fade={{ duration: 300 }}
-                          out:fade={{ duration: 300 }}
-                        >
-                          <img
-                            src={standbyScribbles[standbyScribbleIndex]?.imageData}
-                            alt="Notiz"
-                            class="w-64 max-w-[280px] aspect-square object-contain rounded-lg"
-                          />
-                          {#if standbyScribbles[standbyScribbleIndex]?.authorName}
-                            <div class="{scribblePaperLook ? 'text-zinc-500' : 'text-white/50'} text-xs mt-1.5 truncate text-center font-medium">
-                              {standbyScribbles[standbyScribbleIndex].authorName}
-                            </div>
-                          {/if}
-                        </div>
-                      {/key}
-                    </div>
-                  {/if}
+              {#if todoEnabled}
+                <div class="flex-1 min-w-0 text-white">
+                  <TodoWidget variant="plain" showAddButton={false} compact={true} />
                 </div>
               {/if}
-
-              {#if musicWidgetEnabled && $heosPlaybackStatus.isExternal}
-                <div class="standby-music mt-10 mb-6">
-                  <div class="flex items-center gap-5">
-                    <div class="relative w-28 h-28 overflow-hidden rounded-lg shadow-2xl shadow-black/50 shrink-0">
-                      {#if $heosPlaybackStatus.imageUrl}
-                        <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
-                      {:else}
-                        <div class="h-full w-full bg-white/10 flex items-center justify-center">
-                          <svg viewBox="0 0 24 24" class="h-10 w-10 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
-                        </div>
-                      {/if}
-                      <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
-                    </div>
-
-                    <div class="min-w-0">
-                      <div class="text-lg font-semibold text-white leading-tight truncate">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
-                      <div class="text-white/60 text-sm mt-1 leading-snug line-clamp-2">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-
-              <div class="mt-auto pb-2">
-                {#if hueEnabled && hueLights.some(l => l.on)}
-                  <div class="mb-4 flex items-center gap-2 flex-wrap">
-                    <svg viewBox="0 0 24 24" class={`h-4 w-4 shrink-0 ${tone === 'dark' ? 'text-amber-700/80' : 'text-amber-300/60'}`} fill="currentColor">
-                      <path d="M9 21h6v-1H9v1zm3-19C8.69 2 6 4.69 6 8c0 2.39 1.42 4.44 3.46 5.39.33.15.54.49.54.86V16h4v-1.75c0-.37.21-.71.54-.86A5.99 5.99 0 0 0 18 8c0-3.31-2.69-6-6-6z"/>
-                    </svg>
-                    {#each hueLights.filter(l => l.on) as light (light.id)}
-                      <div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/8 border border-white/10">
-                        <div
-                          class="h-2 w-2 rounded-full shrink-0"
-                          style="background-color: {light.colorHex || '#FBBF24'}; box-shadow: 0 0 6px {light.colorHex || '#FBBF24'}50;"
-                        ></div>
-                        <span class={`text-[11px] font-medium ${tone === 'dark' ? 'text-zinc-800/80' : 'text-white/60'}`}>{light.name}</span>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-                <div class="text-white">
-                  <div class="text-xl md:text-2xl font-semibold tracking-wide mb-3">{todayFullDate}</div>
-                  <Clock {tone} style={clockStyle} />
-                </div>
-              </div>
             </div>
 
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div class="w-full md:w-[54%] lg:w-[44%] ml-auto h-full flex flex-col min-h-0 px-8 py-8" on:click|stopPropagation={exitStandby}>
-              <div class="flex-1 min-h-0 overflow-hidden relative">
-                {#if upcomingEvents.length === 0}
-                  <div class="text-white/60 text-lg">Keine kommenden Termine.</div>
-                {:else}
-                  {@const page = standbyPages[standbyPageIndex] ?? []}
-                  {#key standbyPageIndex}
-                    <div class="space-y-5 absolute inset-0" in:fade={{ duration: 400, delay: 200 }} out:fade={{ duration: 300 }}>
-                      {#each page as e, idx (e.occurrenceId ?? `${e.id}:${e.startAt}`)}
-                        {@const ps = e.persons && e.persons.length > 0 ? e.persons : e.person ? [e.person] : []}
-                        {@const p0 = ps[0]}
-                        {@const showMonthLabel = idx === 0 || monthKey(e.startAt) !== monthKey(page[idx - 1].startAt)}
-                        <button
-                          type="button"
-                          class="w-full text-left py-4 border-b border-white/5 hover:bg-white/5 active:bg-white/8 transition -mx-4 px-4 rounded-xl"
-                          on:click={() => openEditEventModal(e)}
-                        >
-                          <div class="flex items-start gap-4">
-                            <div class="w-12 shrink-0 flex items-center justify-center pt-1">
-                              {#if showMonthLabel}
-                                <span class="text-[13px] font-black uppercase tracking-[0.2em] text-white/55">{monthAbbr(e.startAt)}</span>
-                              {/if}
-                            </div>
-                            <div
-                              class={`mt-1.5 h-3 w-3 rounded-full shrink-0 ${
-                                e.tag
-                                  ? isHexColor(e.tag.color)
-                                    ? 'bg-transparent'
-                                    : dotBg[e.tag.color as TagColorKey] ?? 'bg-white/25'
-                                  : p0
-                                    ? dotBg[p0.color as TagColorKey] ?? 'bg-white/25'
-                                    : 'bg-white/25'
-                              }`}
-                              style={e.tag && isHexColor(e.tag.color) ? `background-color: ${e.tag.color}` : ''}
-                            ></div>
-                            <div class="min-w-0 flex-1">
-                              <div class="text-2xl font-semibold truncate">{e.title}</div>
-                              <div class="text-white/60 mt-1 text-lg">
-                                {fmtUpcomingDate(e.startAt)}
-                                {#if e.allDay}
-                                  <span> · Ganztägig</span>
-                                {:else}
-                                  <span> · {fmtTimeRange(e.startAt, e.endAt)}</span>
-                                {/if}
-                                {#if e.location} <span> · {e.location}</span>{/if}
-                                {#if ps.length > 0}
-                                  <span>
-                                    · {#each ps as p, i (p.id)}{#if i > 0},{/if}<span class={`${textFg[p.color as TagColorKey] ?? 'text-white/80'} font-semibold ${i > 0 ? 'pl-0.5' : ''}`}>{p.name}</span>{/each}
-                                  </span>
-                                {/if}
-                              </div>
-                              {#if e.description}
-                                <div class="text-white/50 mt-2 text-base leading-tight">{e.description}</div>
-                              {/if}
-                            </div>
+            {#if scribbleEnabled}
+              <div class="text-white mt-5 mb-4">
+                {#if standbyScribbles.length > 0}
+                  <!-- Grid container for crossfade without layout jump -->
+                  <div class="grid place-items-start" style="grid-template-areas: 'stack';">
+                    {#key standbyScribbles[standbyScribbleIndex]?.id}
+                      <div
+                        class="{scribblePaperLook ? 'scribble-paper-bg' : 'bg-white/5 backdrop-blur-md'} rounded-2xl p-2 shadow-lg inline-flex flex-col items-center justify-self-start"
+                        style="grid-area: stack;"
+                        in:fade={{ duration: 300 }}
+                        out:fade={{ duration: 300 }}
+                      >
+                        <img
+                          src={standbyScribbles[standbyScribbleIndex]?.imageData}
+                          alt="Notiz"
+                          class="w-64 max-w-[280px] aspect-square object-contain rounded-lg"
+                        />
+                        {#if standbyScribbles[standbyScribbleIndex]?.authorName}
+                          <div class="{scribblePaperLook ? 'text-zinc-500' : 'text-white/50'} text-xs mt-1.5 truncate text-center font-medium">
+                            {standbyScribbles[standbyScribbleIndex].authorName}
                           </div>
-                        </button>
-                      {/each}
-                    </div>
-                  {/key}
+                        {/if}
+                      </div>
+                    {/key}
+                  </div>
                 {/if}
               </div>
+            {/if}
 
-              {#if musicWidgetEnabled && $heosPlaybackStatus.isExternal}
-                <div class="standby-music mt-6 md:hidden">
-                  <div class="relative h-24 w-24 overflow-hidden rounded-none shadow-lg shadow-black/30">
+            {#if !isDesktop() && musicWidgetEnabled && $heosPlaybackStatus.isExternal}
+              <div class="standby-music mt-10 mb-6 hidden md:block">
+                <div class="flex items-center gap-5">
+                  <div class="relative w-28 h-28 overflow-hidden rounded-lg shadow-2xl shadow-black/50 shrink-0">
                     {#if $heosPlaybackStatus.imageUrl}
                       <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
                     {:else}
                       <div class="h-full w-full bg-white/10 flex items-center justify-center">
-                        <svg viewBox="0 0 24 24" class="h-7 w-7 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                        <svg viewBox="0 0 24 24" class="h-10 w-10 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
                       </div>
                     {/if}
-                    <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent"></div>
-                    <div class="absolute inset-x-0 bottom-0 p-2">
-                      <div class="text-sm font-semibold text-white leading-tight line-clamp-1">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
-                      <div class="text-[11px] text-white/70 leading-tight line-clamp-1">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
-                    </div>
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
+                  </div>
+
+                  <div class="min-w-0">
+                    <div class="text-lg font-semibold text-white leading-tight truncate">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
+                    <div class="text-white/60 text-sm mt-1 leading-snug line-clamp-2">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
                   </div>
                 </div>
-              {/if}
+              </div>
+            {/if}
 
-              {#if newsEnabled}
-                <div class="mt-auto pt-6">
-                  {#if standbyNewsItems.length > 0}
-                    <div class="standby-news-container relative h-[220px] w-full">
-                      {#key standbyNewsIndex}
-                        {@const n = standbyNewsItems[standbyNewsIndex]}
-                        {@const validTeaser = n.teaser && n.teaser !== 'None' && n.teaser.trim() !== ''}
-                        <div
-                          class="standby-zeit-news absolute inset-0 w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md"
-                          in:fade={{ duration: 600, delay: 300 }}
-                          out:fade={{ duration: 300 }}
-                        >
-                          {#if n.imageUrl}
-                            <div class="absolute inset-0 bg-cover bg-center opacity-45" style={`background-image: url('${n.imageUrl}');`}></div>
-                            <div class="absolute inset-0 bg-gradient-to-r from-black/65 via-black/45 to-black/25"></div>
-                          {:else}
-                            <div class="absolute inset-0 bg-white/5"></div>
-                          {/if}
-                          <div class="relative px-6 pt-6 pb-9">
-                            <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
-                              <span class="inline-block w-4 h-px bg-white/30"></span>
-                              <span>News</span>
-                              {#if standbyNewsMultiSource && n.source}
-                                <span class="ml-2 text-white/35">{newsSourceLabel(n.source)}</span>
+              {#if hueEnabled && hueLights.some(l => l.on)}
+                <div class="mb-4 flex items-center gap-2 flex-wrap">
+                  <svg viewBox="0 0 24 24" class={`h-4 w-4 shrink-0 ${tone === 'dark' ? 'text-amber-700/80' : 'text-amber-300/60'}`} fill="currentColor">
+                    <path d="M9 21h6v-1H9v1zm3-19C8.69 2 6 4.69 6 8c0 2.39 1.42 4.44 3.46 5.39.33.15.54.49.54.86V16h4v-1.75c0-.37.21-.71.54-.86A5.99 5.99 0 0 0 18 8c0-3.31-2.69-6-6-6z"/>
+                  </svg>
+                  {#each hueLights.filter(l => l.on) as light (light.id)}
+                    <div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/8 border border-white/10">
+                      <div
+                        class="h-2 w-2 rounded-full shrink-0"
+                        style="background-color: {light.colorHex || '#FBBF24'}; box-shadow: 0 0 6px {light.colorHex || '#FBBF24'}50;"
+                      ></div>
+                      <span class={`text-[11px] font-medium ${tone === 'dark' ? 'text-zinc-800/80' : 'text-white/60'}`}>{light.name}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+          </div>
+
+          <div class="standby-clock" data-sidebar-clock>
+            <Clock {tone} style={clockStyle} showDate />
+          </div>
+
+          <div class="standby-agenda hover-scroll">
+            <div class="standby-events relative hover-scroll">
+              {#if upcomingEvents.length === 0}
+                <div class="text-white/60 text-lg">Keine kommenden Termine.</div>
+              {:else}
+                {@const page = standbyPages[standbyPageIndex] ?? []}
+                {#key standbyPageIndex}
+                  <div class="space-y-5 absolute inset-0" in:fade={{ duration: 400, delay: 200 }} out:fade={{ duration: 300 }}>
+                    {#each page as e, idx (e.occurrenceId ?? `${e.id}:${e.startAt}`)}
+                      {@const ps = e.persons && e.persons.length > 0 ? e.persons : e.person ? [e.person] : []}
+                      {@const p0 = ps[0]}
+                      {@const showMonthLabel = idx === 0 || monthKey(e.startAt) !== monthKey(page[idx - 1].startAt)}
+                      <button
+                        type="button"
+                        class="w-full text-left py-4 border-b border-white/5 hover:bg-white/5 active:bg-white/8 transition -mx-4 px-4 rounded-xl"
+                        on:click={() => openEditEventModal(e)}
+                      >
+                        <div class="flex items-start gap-4">
+                          <div class="w-12 shrink-0 flex items-center justify-center pt-1">
+                            {#if showMonthLabel}
+                              <span class="text-[13px] font-black uppercase tracking-[0.2em] text-white/55">{monthAbbr(e.startAt)}</span>
+                            {/if}
+                          </div>
+                          <div
+                            class={`mt-1.5 h-3 w-3 rounded-full shrink-0 ${
+                              e.tag
+                                ? isHexColor(e.tag.color)
+                                  ? 'bg-transparent'
+                                  : dotBg[e.tag.color as TagColorKey] ?? 'bg-white/25'
+                                : p0
+                                  ? dotBg[p0.color as TagColorKey] ?? 'bg-white/25'
+                                  : 'bg-white/25'
+                            }`}
+                            style={e.tag && isHexColor(e.tag.color) ? `background-color: ${e.tag.color}` : ''}
+                          ></div>
+                          <div class="min-w-0 flex-1">
+                            <div class="text-2xl font-semibold truncate">{e.title}</div>
+                            <div class="text-white/60 mt-1 text-lg">
+                              {fmtUpcomingDate(e.startAt)}
+                              {#if e.allDay}
+                                <span> · Ganztägig</span>
+                              {:else}
+                                <span> · {fmtTimeRange(e.startAt, e.endAt)}</span>
+                              {/if}
+                              {#if e.location} <span> · {e.location}</span>{/if}
+                              {#if ps.length > 0}
+                                <span>
+                                  · {#each ps as p, i (p.id)}{#if i > 0},{/if}<span class={`${textFg[p.color as TagColorKey] ?? 'text-white/80'} font-semibold ${i > 0 ? 'pl-0.5' : ''}`}>{p.name}</span>{/each}
+                                </span>
                               {/if}
                             </div>
-                            <div class="mt-3 text-xl md:text-2xl font-semibold leading-snug text-shadow">{n.title}</div>
-                            {#if validTeaser}
-                              <div class="mt-3 text-white/60 text-base leading-relaxed line-clamp-3">{n.teaser}</div>
-                            {/if}
-                            {#if standbyNewsItems.length > 1}
-                              <div class="mt-4 flex gap-1.5">
-                                {#each standbyNewsItems as _, i}
-                                  <div class="h-1 rounded-full transition-all duration-300 {i === standbyNewsIndex ? 'w-6 bg-white/70' : 'w-1.5 bg-white/20'}"></div>
-                                {/each}
-                              </div>
+                            {#if e.description}
+                              <div class="text-white/50 mt-2 text-base leading-tight">{e.description}</div>
                             {/if}
                           </div>
                         </div>
-                      {/key}
-                    </div>
+                      </button>
+                    {/each}
+                  </div>
+                {/key}
+              {/if}
+            </div>
+
+            {#if isDesktop() && musicWidgetEnabled}
+              <DesktopMusicWidget onlyWhenPlaying />
+            {:else if musicWidgetEnabled && $heosPlaybackStatus.isExternal}
+              {#if standbyMode}
+              <div class="standby-music mt-6 md:hidden">
+                <div class="relative h-24 w-24 overflow-hidden rounded-none shadow-lg shadow-black/30">
+                  {#if $heosPlaybackStatus.imageUrl}
+                    <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
                   {:else}
-                    <div class="standby-zeit-news w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md">
-                      <div class="px-6 pt-6 pb-9">
-                        <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
-                          <span class="inline-block w-4 h-px bg-white/30"></span>
-                          <span>News</span>
-                        </div>
-                        <div class="mt-3 text-white/60 text-base">
-                          {#if standbyNewsLoading}
-                            Lade News…
-                          {:else}
-                            Keine Artikel verfügbar.
+                    <div class="h-full w-full bg-white/10 flex items-center justify-center">
+                      <svg viewBox="0 0 24 24" class="h-7 w-7 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                    </div>
+                  {/if}
+                  <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent"></div>
+                  <div class="absolute inset-x-0 bottom-0 p-2">
+                    <div class="text-sm font-semibold text-white leading-tight line-clamp-1">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
+                    <div class="text-[11px] text-white/70 leading-tight line-clamp-1">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
+                  </div>
+                </div>
+              </div>
+              {:else}
+              <div class="standby-music mt-6 md:hidden">
+                <div class="flex items-center gap-4">
+                  <div class="h-14 w-14 overflow-hidden rounded-none shadow-lg shadow-black/30 shrink-0">
+                    {#if $heosPlaybackStatus.imageUrl}
+                      <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
+                    {:else}
+                      <div class="h-full w-full bg-white/10 flex items-center justify-center">
+                        <svg viewBox="0 0 24 24" class="h-5 w-5 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-base font-semibold text-white truncate">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
+                    <div class="text-white/50 text-sm truncate">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
+                  </div>
+                </div>
+              </div>
+              {/if}
+            {/if}
+
+            {#if newsEnabled}
+              <div class="mt-auto pt-6">
+                {#if standbyNewsItems.length > 0}
+                  <div class="standby-news-container relative h-[220px] w-full">
+                    {#key standbyNewsIndex}
+                      {@const n = standbyNewsItems[standbyNewsIndex]}
+                      {@const validTeaser = n.teaser && n.teaser !== 'None' && n.teaser.trim() !== ''}
+                      <div
+                        class="standby-zeit-news absolute inset-0 w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md"
+                        in:fade={{ duration: 600, delay: 300 }}
+                        out:fade={{ duration: 300 }}
+                      >
+                        {#if n.imageUrl}
+                          <div class="absolute inset-0 bg-cover bg-center opacity-45" style={`background-image: url('${n.imageUrl}');`}></div>
+                          <div class="absolute inset-0 bg-gradient-to-r from-black/65 via-black/45 to-black/25"></div>
+                        {:else}
+                          <div class="absolute inset-0 bg-white/5"></div>
+                        {/if}
+                        <div class="relative px-6 pt-6 pb-9">
+                          <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
+                            <span class="inline-block w-4 h-px bg-white/30"></span>
+                            <span>News</span>
+                            {#if standbyNewsMultiSource && n.source}
+                              <span class="ml-2 text-white/35">{newsSourceLabel(n.source)}</span>
+                            {/if}
+                          </div>
+                          <div class="mt-3 text-xl md:text-2xl font-semibold leading-snug text-shadow">{n.title}</div>
+                          {#if validTeaser}
+                            <div class="mt-3 text-white/60 text-base leading-relaxed line-clamp-3">{n.teaser}</div>
+                          {/if}
+                          {#if standbyNewsItems.length > 1}
+                            <div class="mt-4 flex gap-1.5">
+                              {#each standbyNewsItems as _, i}
+                                <div class="h-1 rounded-full transition-all duration-300 {i === standbyNewsIndex ? 'w-6 bg-white/70' : 'w-1.5 bg-white/20'}"></div>
+                              {/each}
+                            </div>
                           {/if}
                         </div>
                       </div>
+                    {/key}
+                  </div>
+                {:else}
+                  <div class="standby-zeit-news w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md">
+                    <div class="px-6 pt-6 pb-9">
+                      <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
+                        <span class="inline-block w-4 h-px bg-white/30"></span>
+                        <span>News</span>
+                      </div>
+                      <div class="mt-3 text-white/60 text-base">
+                        {#if standbyNewsLoading}
+                          Lade News…
+                        {:else}
+                          Keine Artikel verfügbar.
+                        {/if}
+                      </div>
                     </div>
-                  {/if}
-                </div>
-              {/if}
-            </div>
+                  </div>
+                {/if}
+              </div>
+            {/if}
           </div>
         </div>
-      {:else if !upcomingMode}
+      {:else}
         <div class="h-screen grid grid-rows-[1fr,minmax(140px,24vh)]" out:fly={{ x: 180, duration: 220 }}>
           <div class="min-h-0 overflow-hidden">
             <div class={`${dashboardTextClasses} ${dashboardGlassBlurEnabled ? 'glass-dashboard-blur' : 'glass-dashboard-flat'} border-b border-white/10 h-full overflow-hidden`} transition:fade={{ duration: 180 }}>
@@ -1587,6 +1580,7 @@
           </div>
           <div class={`${dashboardTextClasses} border-t border-white/10 ${dashboardGlassBlurEnabled ? 'glass-dashboard-blur' : 'glass-dashboard-flat'} h-full overflow-hidden`}>
             <EventsPanel
+              allowVoice={isDesktop() && !plannerOpen}
               {selectedDate}
               {monthAnchor}
               {events}
@@ -1599,247 +1593,6 @@
               onEdit={openEditEventModal}
               onSelectDate={onSelect}
             />
-          </div>
-        </div>
-      {:else}
-        <div class="h-screen overflow-hidden" in:fly={{ x: 120, duration: 220 }}>
-          <div class="h-full flex">
-            <!-- Left: weather + todo (side by side) + scribble + clock -->
-            <div class="hidden md:flex w-[38%] min-w-[320px] flex-col p-8 h-full">
-              <!-- Top row: Weather + Todo side by side -->
-              <div class="flex gap-6">
-                <div class="w-36 shrink-0 text-white">
-                  <ForecastWidget compact={true} />
-                </div>
-                {#if todoEnabled}
-                  <div class="flex-1 min-w-0 text-white">
-                    <TodoWidget variant="plain" showAddButton={false} compact={true} />
-                  </div>
-                {/if}
-              </div>
-
-              {#if scribbleEnabled}
-                <div class="text-white mt-5 mb-4">
-                  {#if standbyScribbles.length > 0}
-                    <!-- Grid container for crossfade without layout jump -->
-                    <div class="grid place-items-start" style="grid-template-areas: 'stack';">
-                      {#key standbyScribbles[standbyScribbleIndex]?.id}
-                        <div
-                          class="{scribblePaperLook ? 'scribble-paper-bg' : 'bg-white/5 backdrop-blur-md'} rounded-2xl p-2 shadow-lg inline-flex flex-col items-center justify-self-start"
-                          style="grid-area: stack;"
-                          in:fade={{ duration: 300 }}
-                          out:fade={{ duration: 300 }}
-                        >
-                          <img
-                            src={standbyScribbles[standbyScribbleIndex]?.imageData}
-                            alt="Notiz"
-                            class="w-64 max-w-[280px] aspect-square object-contain rounded-lg"
-                          />
-                          {#if standbyScribbles[standbyScribbleIndex]?.authorName}
-                            <div class="{scribblePaperLook ? 'text-zinc-500' : 'text-white/50'} text-xs mt-1.5 truncate text-center font-medium">
-                              {standbyScribbles[standbyScribbleIndex].authorName}
-                            </div>
-                          {/if}
-                        </div>
-                      {/key}
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-
-              {#if musicWidgetEnabled && $heosPlaybackStatus.isExternal}
-                <div class="standby-music mt-10 mb-6">
-                  <div class="flex items-center gap-5">
-                    <div class="relative w-28 h-28 overflow-hidden rounded-lg shadow-2xl shadow-black/50 shrink-0">
-                      {#if $heosPlaybackStatus.imageUrl}
-                        <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
-                      {:else}
-                        <div class="h-full w-full bg-white/10 flex items-center justify-center">
-                          <svg viewBox="0 0 24 24" class="h-10 w-10 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
-                        </div>
-                      {/if}
-                      <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
-                    </div>
-
-                    <div class="min-w-0">
-                      <div class="text-lg font-semibold text-white leading-tight truncate">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
-                      <div class="text-white/60 text-sm mt-1 leading-snug line-clamp-2">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-
-              <div class="mt-auto pb-2">
-                {#if hueEnabled && hueLights.some(l => l.on)}
-                  <div class="mb-4 flex items-center gap-2 flex-wrap">
-                    <svg viewBox="0 0 24 24" class={`h-4 w-4 shrink-0 ${tone === 'dark' ? 'text-amber-700/80' : 'text-amber-300/60'}`} fill="currentColor">
-                      <path d="M9 21h6v-1H9v1zm3-19C8.69 2 6 4.69 6 8c0 2.39 1.42 4.44 3.46 5.39.33.15.54.49.54.86V16h4v-1.75c0-.37.21-.71.54-.86A5.99 5.99 0 0 0 18 8c0-3.31-2.69-6-6-6z"/>
-                    </svg>
-                    {#each hueLights.filter(l => l.on) as light (light.id)}
-                      <div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/8 border border-white/10">
-                        <div
-                          class="h-2 w-2 rounded-full shrink-0"
-                          style="background-color: {light.colorHex || '#FBBF24'}; box-shadow: 0 0 6px {light.colorHex || '#FBBF24'}50;"
-                        ></div>
-                        <span class={`text-[11px] font-medium ${tone === 'dark' ? 'text-zinc-800/80' : 'text-white/60'}`}>{light.name}</span>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-                <div class="text-white">
-                  <div class="text-xl md:text-2xl font-semibold tracking-wide mb-3">{todayFullDate}</div>
-                  <Clock {tone} style={clockStyle} />
-                </div>
-              </div>
-            </div>
-
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <!-- Right: events -->
-            <div class="w-full md:w-[54%] lg:w-[44%] ml-auto h-full flex flex-col min-h-0 px-8 py-8" on:click|stopPropagation={exitStandby}>
-
-              <div class="flex-1 min-h-0 overflow-hidden relative">
-                {#if upcomingEvents.length === 0}
-                  <div class="text-white/60 text-lg">Keine kommenden Termine.</div>
-                {:else}
-                  {@const page = standbyPages[standbyPageIndex] ?? []}
-                  {#key standbyPageIndex}
-                    <div class="space-y-5 absolute inset-0" in:fade={{ duration: 400, delay: 200 }} out:fade={{ duration: 300 }}>
-                      {#each page as e, idx (e.occurrenceId ?? `${e.id}:${e.startAt}`)}
-                        {@const ps = e.persons && e.persons.length > 0 ? e.persons : e.person ? [e.person] : []}
-                        {@const p0 = ps[0]}
-                        {@const showMonthLabel = idx === 0 || monthKey(e.startAt) !== monthKey(page[idx - 1].startAt)}
-                        <button
-                          type="button"
-                          class="w-full text-left py-4 border-b border-white/5 hover:bg-white/5 active:bg-white/8 transition -mx-4 px-4 rounded-xl"
-                          on:click={() => openEditEventModal(e)}
-                        >
-                          <div class="flex items-start gap-4">
-                            <div class="w-12 shrink-0 flex items-center justify-center pt-1">
-                              {#if showMonthLabel}
-                                <span class="text-[13px] font-black uppercase tracking-[0.2em] text-white/55">{monthAbbr(e.startAt)}</span>
-                              {/if}
-                            </div>
-                            <div
-                              class={`mt-1.5 h-3 w-3 rounded-full shrink-0 ${
-                                e.tag
-                                  ? isHexColor(e.tag.color)
-                                    ? 'bg-transparent'
-                                    : dotBg[e.tag.color as TagColorKey] ?? 'bg-white/25'
-                                  : p0
-                                    ? dotBg[p0.color as TagColorKey] ?? 'bg-white/25'
-                                    : 'bg-white/25'
-                              }`}
-                              style={e.tag && isHexColor(e.tag.color) ? `background-color: ${e.tag.color}` : ''}
-                            ></div>
-                            <div class="min-w-0 flex-1">
-                              <div class="text-2xl font-semibold truncate">{e.title}</div>
-                              <div class="text-white/60 mt-1 text-lg">
-                                {fmtUpcomingDate(e.startAt)}
-                                {#if e.allDay}
-                                  <span> · Ganztägig</span>
-                                {:else}
-                                  <span> · {fmtTimeRange(e.startAt, e.endAt)}</span>
-                                {/if}
-                                {#if e.location} <span> · {e.location}</span>{/if}
-                                {#if ps.length > 0}
-                                  <span>
-                                    · {#each ps as p, i (p.id)}{#if i > 0},{/if}<span class={`${textFg[p.color as TagColorKey] ?? 'text-white/80'} font-semibold ${i > 0 ? 'pl-0.5' : ''}`}>{p.name}</span>{/each}
-                                  </span>
-                                {/if}
-                              </div>
-                              {#if e.description}
-                                <div class="text-white/50 mt-2 text-base leading-tight">{e.description}</div>
-                              {/if}
-                            </div>
-                          </div>
-                        </button>
-                      {/each}
-                    </div>
-                  {/key}
-                {/if}
-              </div>
-
-              {#if musicWidgetEnabled && $heosPlaybackStatus.isExternal}
-                <div class="standby-music mt-6 md:hidden">
-                  <div class="flex items-center gap-4">
-                    <div class="h-14 w-14 overflow-hidden rounded-none shadow-lg shadow-black/30 shrink-0">
-                      {#if $heosPlaybackStatus.imageUrl}
-                        <img src={$heosPlaybackStatus.imageUrl} alt="" class="h-full w-full object-cover" loading="lazy" />
-                      {:else}
-                        <div class="h-full w-full bg-white/10 flex items-center justify-center">
-                          <svg viewBox="0 0 24 24" class="h-5 w-5 text-white/30" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
-                        </div>
-                      {/if}
-                    </div>
-                    <div class="min-w-0">
-                      <div class="text-base font-semibold text-white truncate">{$heosPlaybackStatus.artist ?? $heosPlaybackStatus.source ?? 'Musik'}</div>
-                      <div class="text-white/50 text-sm truncate">{$heosPlaybackStatus.title ?? $heosPlaybackStatus.album ?? 'Wiedergabe'}</div>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-
-              {#if newsEnabled}
-                <div class="mt-auto pt-6">
-                              {#if standbyNewsItems.length > 0}
-                    <div class="standby-news-container relative h-[220px] w-full">
-                      {#key standbyNewsIndex}
-                        {@const n = standbyNewsItems[standbyNewsIndex]}
-                        {@const validTeaser = n.teaser && n.teaser !== 'None' && n.teaser.trim() !== ''}
-                        <div
-                          class="standby-zeit-news absolute inset-0 w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md"
-                          in:fade={{ duration: 600, delay: 300 }}
-                          out:fade={{ duration: 300 }}
-                        >
-                          {#if n.imageUrl}
-                            <div class="absolute inset-0 bg-cover bg-center opacity-45" style={`background-image: url('${n.imageUrl}');`}></div>
-                            <div class="absolute inset-0 bg-gradient-to-r from-black/65 via-black/45 to-black/25"></div>
-                          {:else}
-                            <div class="absolute inset-0 bg-white/5"></div>
-                          {/if}
-                          <div class="relative px-6 pt-6 pb-9">
-                            <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
-                              <span class="inline-block w-4 h-px bg-white/30"></span>
-                              <span>News</span>
-                              {#if standbyNewsMultiSource && n.source}
-                                <span class="ml-2 text-white/35">{newsSourceLabel(n.source)}</span>
-                              {/if}
-                            </div>
-                            <div class="mt-3 text-xl md:text-2xl font-semibold leading-snug text-shadow">{n.title}</div>
-                            {#if validTeaser}
-                              <div class="mt-3 text-white/60 text-base leading-relaxed line-clamp-3">{n.teaser}</div>
-                            {/if}
-                            {#if standbyNewsItems.length > 1}
-                              <div class="mt-4 flex gap-1.5">
-                                {#each standbyNewsItems as _, i}
-                                  <div class="h-1 rounded-full transition-all duration-300 {i === standbyNewsIndex ? 'w-6 bg-white/70' : 'w-1.5 bg-white/20'}"></div>
-                                {/each}
-                              </div>
-                            {/if}
-                          </div>
-                        </div>
-                      {/key}
-                    </div>
-                  {:else}
-                    <div class="standby-zeit-news w-full overflow-hidden rounded-2xl bg-white/5 backdrop-blur-md">
-                      <div class="px-6 pt-6 pb-9">
-                        <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-white/50 font-medium">
-                          <span class="inline-block w-4 h-px bg-white/30"></span>
-                          <span>News</span>
-                        </div>
-                        <div class="mt-3 text-white/60 text-base">
-                          {#if standbyNewsLoading}
-                            Lade News…
-                          {:else}
-                            Keine Artikel verfügbar.
-                          {/if}
-                        </div>
-                      </div>
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-            </div>
           </div>
         </div>
       {/if}
@@ -1879,6 +1632,7 @@
     onCreated={handleAddEventModalCreated}
   />
 
+  {#if readOnlyEvent}<ReadOnlyEventSheet event={readOnlyEvent} onClose={() => readOnlyEvent = null} />{/if}
   <RecurringEditChoiceModal
     open={recurringEditChoiceOpen}
     {tone}
@@ -1901,13 +1655,14 @@
       {recurringSuggestionsBiweekly}
       {recurringSuggestionsMonthly}
       {recurringSuggestionsBirthdays}
-      {backgroundUrl}
+      backgroundUrl={backgroundLivingFieldEnabled ? '' : displayedPhoto}
       onSelect={onSelect}
       onEditEvent={openEditEventModal}
       onBack={closePlanner}
       onEventsChanged={loadEvents}
     />
   {/if}
+
 
   <!-- Mobile fallback: show widgets above -->
   {#if !upcomingMode}
@@ -1923,7 +1678,7 @@
   {#if !standbyMode && !plannerOpen}
     <a
       href="/planner"
-      class={`fixed bottom-6 right-6 z-50 md:hidden flex items-center gap-2 px-4 py-3 rounded-full backdrop-blur-md border shadow-lg text-sm font-medium transition-colors ${
+      class={`planner-shortcut fixed bottom-6 right-6 z-50 md:hidden flex items-center gap-2 px-4 py-3 rounded-full backdrop-blur-md border shadow-lg text-sm font-medium transition-colors ${
         tone === 'dark'
           ? 'bg-black/18 border-black/20 text-zinc-900 hover:bg-black/25'
           : 'bg-white/20 border-white/10 text-white hover:bg-white/30'
@@ -1943,8 +1698,44 @@
 </div>
 
 <style>
+  .standby-layout {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template: "widgets agenda" minmax(0, 1fr) "clock agenda" auto / minmax(0, 1fr) minmax(0, 54%);
+    gap: 1rem clamp(1.25rem, 4vw, 5rem);
+    height: 100dvh;
+    padding: clamp(1rem, 3vw, 2rem);
+    padding-bottom: max(clamp(1rem, 3vw, 2rem), env(safe-area-inset-bottom));
+  }
+  .standby-widgets { grid-area: widgets; }
+  .standby-agenda { grid-area: agenda; display: flex; flex-direction: column; }
+  .standby-widgets, .standby-agenda { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+  .standby-events { flex: 1 0 9rem; overflow: auto; }
+  .standby-weather-tasks { display: grid; grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr); align-items: start; gap: clamp(.9rem, 2vw, 2rem); }
+  .standby-clock { grid-area: clock; align-self: end; }
+  @media (min-width: 1024px) {
+    .standby-layout { grid-template-columns: minmax(0, 42%) minmax(0, 44%); justify-content: space-between; }
+  }
+  @media (max-width: 767px) {
+    .standby-layout {
+      grid-template: "widgets" minmax(0, max-content) "agenda" minmax(0, 1fr) "clock" auto / minmax(0, 1fr);
+      gap: .75rem;
+    }
+    .standby-widgets { max-height: 31dvh; }
+  }
+  @media (max-width: 767px) {
+    :global(body:has([data-today-actions][data-expanded="true"])) .planner-shortcut { bottom: 13.5rem; }
+  }
   .dashboard-tone-dark {
     color: rgb(24 24 27);
+  }
+
+  .field-shortcut { position:absolute; z-index:31; top:.5rem; left:.5rem; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .field-shortcut:focus-visible { width:auto; height:auto; clip-path:none; padding:.45rem .8rem; border-radius:.6rem; background:#252729; color:white; }
+  .living-field-active :global(.glass-dashboard-flat),
+  .living-field-active :global(.glass-dashboard-blur) {
+    background-color: rgb(248 248 246 / 18%);
   }
 
   .dashboard-tone-dark :global(.text-white) {

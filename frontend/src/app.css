@@ -4,11 +4,56 @@
 
 :root {
   color-scheme: dark;
+  --dialog-radius: 10px;
+  --dialog-control-radius: 6px;
+  --dashbo-accent: #188369;
+  --dashbo-accent-ink: #fff;
+  --dashbo-accent-light: color-mix(in srgb, var(--dashbo-accent) 48%, white);
+  accent-color: var(--dashbo-accent);
+}
+
+.dashbo-primary {
+  color: var(--dashbo-accent-ink);
+  background-color: var(--dashbo-accent);
+  border: 1px solid color-mix(in srgb, var(--dashbo-accent-ink) 30%, transparent);
+}
+.dashbo-primary:hover:enabled { box-shadow: inset 0 0 0 2px var(--dashbo-accent-ink); }
+.dashbo-switch-on { background-color: color-mix(in srgb, var(--dashbo-accent) 78%, #202626); }
+.dashbo-selected-day { background-color: color-mix(in srgb, var(--dashbo-accent) 22%, transparent); }
+.dashbo-choice {
+  border-color: var(--dashbo-accent-light);
+  background-color: color-mix(in srgb, var(--dashbo-accent) 20%, transparent);
+}
+.dashbo-today-ring { box-shadow: inset 0 0 0 2px var(--dashbo-accent-light); }
+.dashboard-tone-dark .dashbo-today-ring { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dashbo-accent) 65%, #111); }
+.dashbo-accent-dot { background-color: var(--dashbo-accent-light); }
+.dashbo-preview-ring { --tw-ring-color: var(--dashbo-accent-light); }
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--dashbo-accent-light);
+  outline-offset: 2px;
 }
 
 html,
 body {
   height: 100%;
+}
+
+/* A constant gutter keeps the content still when the pointer enters the scroll area. */
+.hover-scroll {
+  --scroll-thumb: transparent;
+  scrollbar-gutter: stable;
+}
+@media (any-hover: hover) {
+  .hover-scroll:hover { --scroll-thumb: rgb(195 203 213 / 38%); }
+}
+@supports selector(::-webkit-scrollbar) {
+  .hover-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+  .hover-scroll::-webkit-scrollbar-track, .hover-scroll::-webkit-scrollbar-corner { background: transparent; }
+  .hover-scroll::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 6px; }
+  .hover-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  .hover-scroll { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 }
 
 @keyframes kenburns {
@@ -58,6 +103,37 @@ body {
 .glass {
   background: rgba(0, 0, 0, 0.35);
   backdrop-filter: blur(14px);
+}
+
+.dashbo-dialog-glass {
+  --glass-edge: rgb(225 229 231 / 28%);
+  --glass-field: rgb(16 19 21 / 48%);
+  --glass-field-edge: rgb(212 217 220 / 26%);
+  --glass-muted: #c8cdcf;
+  color-scheme: dark;
+  color: #f4f5f4;
+  border-color: var(--glass-edge);
+  background-color: rgb(24 27 30 / 78%);
+  background-image:
+    url('./lib/assets/dialog-grain.png'),
+    radial-gradient(ellipse at 30% 110%, rgb(152 167 167 / 17%), transparent 70%),
+    radial-gradient(ellipse at 108% 38%, rgb(164 156 162 / 10%), transparent 65%),
+    linear-gradient(149deg, rgb(218 223 223 / 9%), transparent 60%);
+  background-size: 80px 80px, cover, cover, cover;
+  backdrop-filter: blur(24px) saturate(62%);
+  box-shadow: inset 0 1px 0 rgb(240 242 241 / 13%), 0 22px 70px rgb(9 11 13 / 36%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .dashbo-dialog-glass { background-color: #25282a; backdrop-filter: none; }
+}
+@media (forced-colors: active) {
+  .dashbo-dialog-glass {
+    --glass-edge: CanvasText;
+    --glass-field-edge: FieldText;
+    --glass-field: Field;
+    --glass-muted: CanvasText;
+    background: Canvas; color: CanvasText; backdrop-filter: none;
+  }
 }
 
 /* Dashboard surfaces: default is transparent-only; blur is optional via setting. */

@@ -3,29 +3,29 @@ import {
   fetchOutlookStatus,
   fetchSettings,
   fetchTodos,
-  listOutlookConnections,
-  listPersons,
-  listTags,
   type EventDto,
   type OutlookConnectionDto,
-  type PersonDto,
-  type TagDto
 } from '$lib/api';
 import { daysForMonthGrid, endOfDay, startOfDay } from '$lib/date';
+import { fieldAppearance, type FieldAppearance } from '$lib/livingField/appearance';
+import { isDesktop } from '$lib/desktop';
+import { preferredTaskSource, taskSources } from '$lib/taskSources';
 import { applyTodoMetaDefaults, normalizeTodoMeta } from '$lib/planner/todoHelpers';
 import {
   normalizeDismissedSuggestions,
   pickPlannerBackground,
+  rotatingPhotos,
   type PlannerWeekSpan
 } from '$lib/planner/preferences';
 
 export type PlannerMetaData = {
   backgroundUrl: string;
+  backgroundLivingFieldEnabled: boolean;
+  backgroundAppearance: FieldAppearance;
+  photoRotation: string[];
   scribbleEnabled: boolean;
   todoEnabled: boolean;
   dismissedSuggestions: string[];
-  tags: TagDto[];
-  persons: PersonDto[];
   outlookConnected: boolean;
 };
 
@@ -56,29 +56,24 @@ function mondayStart(d: Date): Date {
   return x;
 }
 
-function sortPlannerMetaBySortOrder<T extends { sortOrder: number; name: string }>(items: T[]): T[] {
-  return items.slice().sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
-}
-
 function sortEventsByStart(items: EventDto[]): EventDto[] {
   return items.slice().sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
 }
 
 export async function fetchPlannerMeta(): Promise<PlannerMetaData> {
-  const [settings, tags, persons, outlookStatus] = await Promise.all([
+  const [settings, outlookStatus] = await Promise.all([
     fetchSettings(),
-    listTags(),
-    listPersons(),
     fetchOutlookStatus().catch(() => null)
   ]);
 
   return {
     backgroundUrl: pickPlannerBackground(settings),
+    backgroundAppearance: fieldAppearance(settings.backgroundLivingFieldAppearance),
+    photoRotation: isDesktop() ? rotatingPhotos(settings) : [],
+    backgroundLivingFieldEnabled: isDesktop() && settings.backgroundLivingFieldEnabled === true,
     scribbleEnabled: settings.scribbleEnabled !== false,
     todoEnabled: settings.todoEnabled !== false,
     dismissedSuggestions: normalizeDismissedSuggestions((settings as any)?.dismissedSuggestions),
-    tags: sortPlannerMetaBySortOrder(tags ?? []),
-    persons: sortPlannerMetaBySortOrder(persons ?? []),
     outlookConnected: Boolean(outlookStatus?.connected)
   };
 }
@@ -87,17 +82,15 @@ export async function fetchPlannerTodoMeta(input: {
   todoSelectedConnectionId: number | null;
   todoSelectedListName: string;
 }): Promise<PlannerTodoMetaData> {
-  const [todoMeta, connections] = await Promise.all([
-    fetchTodos().catch(() => null),
-    listOutlookConnections().catch(() => [])
-  ]);
+  const todoMeta = await fetchTodos().catch(() => null);
+  const connections = await taskSources(todoMeta);
 
   const normalized = normalizeTodoMeta(todoMeta);
   const outlookConnections = Array.isArray(connections) ? connections : [];
   const defaults = applyTodoMetaDefaults({
     todoListNames: normalized.todoListNames,
     todoListName: normalized.todoListName,
-    todoSelectedConnectionId: input.todoSelectedConnectionId,
+    todoSelectedConnectionId: input.todoSelectedConnectionId ?? preferredTaskSource(connections),
     todoSelectedListName: input.todoSelectedListName
   });
 

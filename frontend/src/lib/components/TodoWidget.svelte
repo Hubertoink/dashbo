@@ -1,10 +1,15 @@
 <script lang="ts">
+  import ExpandIcon from "./ExpandIcon.svelte";
   import { onMount } from 'svelte';
-  import { fetchTodos, listOutlookConnections, updateTodo, type TodoItemDto } from '$lib/api';
+  import { fetchTodos, updateTodo, type TodoItemDto } from '$lib/api';
+  import { isDesktop } from '$lib/desktop';
+  import { preferredTaskSource, taskProviderWarning, taskSources } from '$lib/taskSources';
   import TodoModal from '$lib/components/TodoModal.svelte';
 
   export let variant: 'panel' | 'plain' = 'panel';
   export let expanded = false;
+  export let detailed: boolean | undefined = undefined;
+  $: showDetails = detailed ?? expanded;
   export let compact = false;
   export let onToggleExpand: (() => void) | null = null;
   export let showAddButton = true;
@@ -15,7 +20,7 @@
   let loading = true;
   let error: string | null = null;
 
-  const saving = new Set<string>();
+  let saving = new Set<string>();
 
   let modalOpen = false;
   let modalMode: 'create' | 'edit' = 'create';
@@ -40,8 +45,13 @@
       listName = r.listName;
       listNames = Array.isArray(r.listNames) ? r.listNames : [];
       items = r.items;
+      error = taskProviderWarning(r) || null;
+      const sources = await taskSources(r);
+      availableConnections = [DASHBO_TODO_CONNECTION, ...sources.map(c => ({
+        id: c.id, label: c.displayName || c.email || `Outlook ${c.id}`, color: c.color, preferred: c.preferred
+      }))];
 
-      if (typeof localStorage !== 'undefined') {
+      if (!isDesktop() && typeof localStorage !== 'undefined') {
         try {
           localStorage.setItem(
             TODOS_CACHE_KEY,
@@ -60,7 +70,8 @@
 
   async function toggleCompleted(item: TodoItemDto) {
     const key = `${item.connectionId}:${item.listId}:${item.taskId}`;
-    saving.add(key);
+    if (saving.has(key)) return;
+    saving = new Set(saving).add(key);
     // Optimistic update: toggle immediately in UI
     const newCompleted = !item.completed;
     items = items.map((i) =>
@@ -86,11 +97,11 @@
       // Background refresh without loading indicator
       await load(false);
     } catch (e: any) {
-      error = e?.message || 'Fehler beim Speichern';
       // Revert on error
       await load(false);
+      error = e?.message || 'Fehler beim Speichern';
     } finally {
-      saving.delete(key);
+      saving = new Set([...saving].filter((value) => value !== key));
     }
   }
 
@@ -98,7 +109,7 @@
     modalMode = 'create';
     modalItem = null;
     modalListName = (listNames && listNames.length > 0 ? listNames[0] : listName) || '';
-    modalConnectionId = modalConnections.length > 0 ? modalConnections[0]!.id : null;
+    modalConnectionId = preferredTaskSource(modalConnections, modalConnections[0]?.id ?? DASHBO_TODO_CONNECTION_ID);
     modalOpen = true;
   }
 
@@ -116,7 +127,7 @@
 
   $: modalConnections = Array.from(
     new Map(
-      [...availableConnections, ...items.map((i) => ({ id: i.connectionId, label: i.connectionLabel || 'Outlook', color: i.color }))]
+      [...items.map((i) => ({ id: i.connectionId, label: i.connectionLabel || 'Outlook', color: i.color })), ...availableConnections]
         .map((c) => [String(c.id), c])
     ).values()
   ).sort((a, b) => a.label.localeCompare(b.label));
@@ -218,7 +229,7 @@
 
   onMount(() => {
     // Try cache first so the widget appears instantly when switching screens.
-    if (typeof localStorage !== 'undefined') {
+    if (!isDesktop() && typeof localStorage !== 'undefined') {
       try {
         const raw = localStorage.getItem(TODOS_CACHE_KEY);
         if (raw) {
@@ -239,27 +250,17 @@
     // Always refresh in background.
     void load(false);
 
-    // Fetch available Outlook accounts (if configured) so the create modal can offer account selection.
-    (async () => {
-      try {
-        const conns = await listOutlookConnections();
-        const mapped = (Array.isArray(conns) ? conns : []).map((c) => ({
-          id: c.id,
-          label: c.displayName || c.email || `Outlook ${c.id}`,
-          color: c.color
-        }));
-        availableConnections = Array.from(new Map([DASHBO_TODO_CONNECTION, ...mapped].map((c) => [String(c.id), c])).values());
-      } catch {
-        availableConnections = [DASHBO_TODO_CONNECTION];
-      }
-    })();
-
     const t = setInterval(() => void load(false), 60_000);
-    return () => clearInterval(t);
+    const refresh = () => { void load(false); };
+    window.addEventListener('todos-changed', refresh);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('todos-changed', refresh);
+    };
   });
 </script>
 
-<div class="{containerClass} {expanded ? 'flex-1 flex flex-col' : ''}">
+<div class="{containerClass} {showDetails ? 'flex-1 flex flex-col min-h-0' : ''}">
   <div class="mb-2 flex items-center justify-between">
     <div class="text-base font-semibold">To Do</div>
     <div class="flex items-center gap-1">
@@ -268,15 +269,10 @@
           type="button"
           class="p-1 rounded text-white/60 hover:text-white hover:bg-white/10 transition-colors"
           on:click|stopPropagation={onToggleExpand}
+          aria-expanded={expanded} aria-label={expanded ? 'Aufgaben verkleinern' : 'Aufgaben vergrößern'}
           title={expanded ? 'Verkleinern' : 'Vergrößern'}
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            {#if expanded}
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 14h6m0 0v6m0-6L3 21M20 10h-6m0 0V4m0 6l7-7" />
-            {:else}
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
-            {/if}
-          </svg>
+          <ExpandIcon {expanded} />
         </button>
       {/if}
 
@@ -295,11 +291,12 @@
       {/if}
     </div>
   </div>
-    <div class="space-y-2 {expanded ? 'flex-1 overflow-y-auto' : ''}">
+    <div data-widget-scroll class="space-y-2 {showDetails ? 'flex-1 overflow-y-auto hover-scroll' : ''}">
+      {#if error}<p role="status" class="text-sm text-amber-200">{error}</p>{/if}
       {#if visibleItems.length === 0}
         <div class="text-white/50 text-sm">Keine ToDos</div>
       {:else}
-        {#each visibleItems.slice(0, expanded ? 20 : compact ? 3 : 5) as item (item.taskId)}
+        {#each showDetails ? visibleItems : visibleItems.slice(0, compact ? 3 : 5) as item (`${item.connectionId}:${item.listId}:${item.taskId}`)}
           {@const key = `${item.connectionId}:${item.listId}:${item.taskId}`}
           {@const dueLabel = formatDue(item.dueAt)}
           <div class="flex items-center gap-2">

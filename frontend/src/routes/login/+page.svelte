@@ -5,6 +5,8 @@
   import { login, setToken } from '$lib/api';
   import { normalizeNextPath, resolveStoredUser } from '$lib/auth';
 
+  import { isDesktop, desktopRequest } from '$lib/desktop';
+  let firstProfile = false;
   let identifier = '';
   let password = '';
   let error: string | null = null;
@@ -15,6 +17,7 @@
 
   onMount(() => {
     void (async () => {
+      if (isDesktop()) firstProfile = await desktopRequest<boolean>('/desktop/first-run');
       if (forceLogin) {
         setToken(null);
         return;
@@ -33,7 +36,8 @@
     try {
       const res = await login(identifier, password);
       setToken(res.token);
-      await goto(nextPath);
+      if (isDesktop()) window.location.replace(nextPath);
+      else await goto(nextPath);
     } catch {
       error = 'Login fehlgeschlagen';
     } finally {
@@ -62,7 +66,7 @@
         autocomplete="current-password"
       />
       <button
-        class="h-12 rounded-xl bg-white/20 hover:bg-white/25 font-semibold disabled:opacity-40"
+        class="dashbo-primary h-12 rounded-xl font-semibold disabled:opacity-40"
         type="button"
         on:click={doLogin}
         disabled={loading}
@@ -74,8 +78,12 @@
       {/if}
 
       <div class="flex items-center justify-between mt-2">
+        {#if isDesktop()}
+          {#if firstProfile}<a class="text-white underline" href="/register">Erstes lokales Familienprofil anlegen</a>{/if}
+        {:else}
         <a class="text-white/70 hover:text-white text-sm" href="/forgot-password">Passwort vergessen?</a>
         <span class="text-white/50 text-sm">Registrierung nur per Einladung</span>
+        {/if}
       </div>
     </div>
   </div>

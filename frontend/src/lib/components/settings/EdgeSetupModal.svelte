@@ -145,7 +145,7 @@
     on:click={(e) => e.currentTarget === e.target && (edgeSetupOpen = false)}
   >
     <div class="absolute inset-0 bg-black/70"></div>
-    <div class="relative bg-zinc-900 rounded-2xl p-6 w-full max-w-3xl border border-white/10 max-h-[85vh] flex flex-col">
+    <div class="relative bg-zinc-900 rounded-dialog p-6 w-full max-w-3xl border border-white/10 max-h-[85vh] flex flex-col">
       {#if tooltipText}
         <div
           class="fixed z-[60] -translate-x-1/2 rounded-lg border border-white/10 bg-zinc-950/95 px-3 py-2 text-xs text-white/80 max-w-[18rem] shadow-lg"

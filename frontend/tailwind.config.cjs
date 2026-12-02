@@ -2,7 +2,9 @@
 module.exports = {
   content: ['./src/**/*.{html,js,svelte,ts}'],
   theme: {
-    extend: {}
+    extend: {
+      borderRadius: { dialog: 'var(--dialog-radius)', control: 'var(--dialog-control-radius)' }
+    }
   },
   plugins: [require('@tailwindcss/forms')]
 };

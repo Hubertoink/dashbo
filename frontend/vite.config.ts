@@ -1,11 +1,13 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { SvelteKitPWA } from '@vite-pwa/sveltekit';
+import { voiceAssets } from './voice-assets';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
+    voiceAssets(),
     sveltekit(),
-    SvelteKitPWA({
+    mode !== 'desktop' && SvelteKitPWA({
       registerType: 'autoUpdate',
       includeAssets: ['background.jpg', 'icon.svg', 'icon-192.png', 'icon-512.png', 'maskable-icon.svg', 'maskable-192.png', 'maskable-512.png', 'favicon.ico'],
       kit: {
@@ -79,4 +81,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

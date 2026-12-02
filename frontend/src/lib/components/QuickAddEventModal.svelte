@@ -1,18 +1,20 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import SideSheet from './SideSheet.svelte';
+  import EventTodoToggle from './EventTodoToggle.svelte';
+  import EventCalendarField from './EventCalendarField.svelte';
+  import EventSheetFields from './EventSheetFields.svelte';
   import {
     createEvent,
     createTodo,
     fetchTodos,
-    listOutlookConnections,
-    listPersons,
-    listTags,
     type OutlookConnectionDto,
     type PersonDto,
     type TagDto,
     type TagColorKey
   } from '$lib/api';
-  import { fade, fly, scale } from 'svelte/transition';
+  import { fade } from 'svelte/transition';
+  import { draftNotice, preferredTaskSource, SUPER_PRODUCTIVITY_ID, taskSources } from '$lib/taskSources';
+  import { pushToast } from '$lib/stores/toast';
 
   export let open: boolean;
   export let tone: 'light' | 'dark' = 'light';
@@ -24,16 +26,17 @@
   export let prefillEndTime: string | null = null;
   export let prefillAllDay: boolean | null = null;
   export let prefillPersonIds: number[] | null = null;
+  export let prefillCalendarId: number | null = null;
   export let prefillTagId: number | null = null;
   export let outlookConnected = false;
   export let todoEnabled = true;
   export let onClose: () => void;
   export let onCreated: () => void;
 
-  let titleInput: HTMLInputElement | null = null;
-  let headerDateInput: HTMLInputElement | null = null;
-  let wasOpen = false;
 
+  let webCalendarId: number | null = null;
+  let calendarReady = false;
+  let eventError = '';
   let title = '';
   let location = '';
   let description = '';
@@ -140,37 +143,20 @@
   }
 
   async function loadData() {
-    try {
-      [tags, persons] = await Promise.all([listTags(), listPersons()]);
-    } catch {
-      tags = [];
-      persons = [];
-    }
-
     if (todoEnabled) {
       try {
         const todoMeta = await fetchTodos();
+        outlookConnections = await taskSources(todoMeta, outlookConnected);
         todoListName = todoMeta?.listName || 'Dashbo';
         todoListNames = Array.isArray(todoMeta?.listNames) ? todoMeta.listNames : [];
       } catch {
+        outlookConnections = [];
         todoListName = 'Dashbo';
         todoListNames = [];
       }
 
-      // Outlook connections are optional.
-      if (outlookConnected) {
-        try {
-          const conns = await listOutlookConnections();
-          outlookConnections = Array.isArray(conns) ? conns : [];
-        } catch {
-          outlookConnections = [];
-        }
-      } else {
-        outlookConnections = [];
-      }
-
       if (todoSelectedConnectionId == null) {
-        todoSelectedConnectionId = DASHBO_TODO_CONNECTION_ID;
+        todoSelectedConnectionId = preferredTaskSource(outlookConnections);
       }
       if (!todoSelectedListName) {
         todoSelectedListName = (todoListNames && todoListNames.length > 0 ? todoListNames[0] : todoListName) || '';
@@ -181,18 +167,6 @@
   $: if (open && !dataLoaded) {
     dataLoaded = true;
     void loadData();
-  }
-
-  async function focusTitleInput() {
-    await tick();
-    titleInput?.focus();
-  }
-
-  $: {
-    if (open && !wasOpen) {
-      void focusTitleInput();
-    }
-    wasOpen = open;
   }
 
   function normalizeHhMm(v: string | null): string | null {
@@ -239,6 +213,9 @@
   }
 
   $: if (!open) {
+    calendarReady = false;
+    webCalendarId = null;
+    eventError = '';
     dataLoaded = false;
     lastPrefillKey = '';
     resetForm();
@@ -351,33 +328,9 @@
     return c.displayName || c.email || `Outlook ${c.id}`;
   }
 
-  function formatDateLabel(dateStr: string): string {
-    const [y, mo, da] = dateStr.split('-').map((x) => Number(x));
-    const d = new Date(y || 1970, (mo || 1) - 1, da || 1);
-    return d.toLocaleDateString('de-DE', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long'
-    });
-  }
-
-  function openHeaderDatePicker() {
-    if (!headerDateInput) return;
-    const pickerInput = headerDateInput as HTMLInputElement & { showPicker?: () => void };
-    try {
-      if (typeof pickerInput.showPicker === 'function') {
-        pickerInput.showPicker();
-        return;
-      }
-    } catch {
-      // Fall back to focus/click for browsers without a stable showPicker path.
-    }
-    pickerInput.focus();
-    pickerInput.click();
-  }
-
   async function submit() {
-    if (!title.trim() || saving) return;
+    if (!title.trim() || saving || !calendarReady) return;
+    eventError = '';
     saving = true;
     haptic(15);
 
@@ -398,7 +351,7 @@
         tagId,
         personIds: personIds.length > 0 ? personIds : null,
         recurrence
-      });
+      }, webCalendarId);
 
       // Optional: create ToDos from textarea lines
       const todoLines = todoEnabled && todoSectionOpen ? parseTodos(todoText) : [];
@@ -411,19 +364,22 @@
         const connectionId = todoSelectedConnectionId;
 
         try {
-          await Promise.all(
+          const results = await Promise.all(
             todoLines.map((t) =>
               createTodo({
                 ...(connectionId != null ? { connectionId } : {}),
                 ...(listName ? { listName } : {}),
                 title: t,
                 description: null,
-                dueAt
+                ...(connectionId === SUPER_PRODUCTIVITY_ID ? { startAt: dueAt } : { dueAt })
               })
             )
           );
+          const notice = results.map(draftNotice).find(Boolean);
+          if (notice) pushToast(notice, 'info', 7000);
         } catch (e: any) {
           todoError = e?.message || 'Fehler beim Speichern der ToDos';
+          pushToast(todoError || 'Aufgabe konnte nicht angelegt werden.', 'error', 7000);
           // Do not block event creation.
         } finally {
           todoSaving = false;
@@ -434,19 +390,10 @@
       onCreated();
       onClose();
     } catch (err) {
-      console.error('Quick add event failed:', err);
+      eventError = err instanceof Error ? err.message : String(err);
       haptic([50, 30, 50, 30, 50]);
     } finally {
       saving = false;
-    }
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      onClose();
-    } else if (e.key === 'Enter' && !e.shiftKey && title.trim()) {
-      e.preventDefault();
-      submit();
     }
   }
 
@@ -468,7 +415,6 @@
     mirroredAllDayEndDateStr = '';
   }
 
-  $: dateLabel = formatDateLabel(startDateStr || yyyymmddLocal(prefilledDate));
 
   // Keep ToDo due date in sync with the selected event date until the user edits it.
   $: if (open && todoDueAutofill) {
@@ -476,273 +422,18 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
-
 {#if open}
-  <!-- Backdrop -->
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
-  <div
-    class={`fixed inset-0 z-50 backdrop-blur-sm flex items-end sm:items-center justify-center ${tone === 'dark' ? 'bg-black/35' : 'bg-black/60'}`}
-    transition:fade={{ duration: 200 }}
-    on:click|self={onClose}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="quick-add-title"
-  >
-    <!-- Modal Panel -->
-    <div
-      class={`w-full sm:max-w-2xl lg:max-w-3xl backdrop-blur-xl sm:rounded-2xl overflow-hidden ${tone === 'dark' ? 'modal-tone-dark border-t sm:border border-black/10' : 'bg-neutral-900/95 border-t sm:border border-white/10'}`}
-      in:fly={{ y: 100, duration: 250, delay: 50 }}
-      out:fly={{ y: 100, duration: 200 }}
-    >
-      <!-- Header -->
-      <div class="flex items-center justify-between px-4 py-3 border-b border-white/10">
-        <div>
-          <h2 id="quick-add-title" class="text-lg font-semibold">Neuer Termin</h2>
-          <div class="relative inline-flex items-center text-sm text-white/60">
-            <input
-              bind:this={headerDateInput}
-              type="date"
-              bind:value={startDateStr}
-              class="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
-              tabindex="-1"
-              aria-hidden="true"
-            />
-            <button
-              type="button"
-              class="-mx-2 inline-flex items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-white/5 hover:text-white/85 focus:outline-none focus:ring-2 focus:ring-white/20 active:bg-white/10"
-              aria-label="Datum ändern"
-              title="Datum ändern"
-              on:click={openHeaderDatePicker}
-            >
-              <span>{dateLabel}</span>
-              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            </button>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="p-2 rounded-full hover:bg-white/10 active:bg-white/20 transition"
-          on:click={onClose}
-          aria-label="Schließen"
-        >
-          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      <!-- Form -->
-      <form on:submit|preventDefault={submit} class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <!-- Title -->
-        <div class="sm:col-span-2">
-          <input
-            bind:this={titleInput}
-            type="text"
-            bind:value={title}
-            placeholder="Was ist geplant?"
-            class="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-lg placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30 transition"
-          />
-        </div>
-
-        <!-- Time Row -->
-        <div class="flex items-center gap-3 sm:col-span-2">
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              bind:checked={allDay}
-              class="w-5 h-5 rounded bg-white/10 border-white/20 text-emerald-500 focus:ring-emerald-500/50"
-            />
-            <span class="text-sm">Ganztägig</span>
-          </label>
-
-          {#if !allDay}
-            <div class="flex items-center gap-2 flex-1" transition:fade={{ duration: 150 }}>
-              <input
-                type="time"
-                step="900"
-                bind:value={startTime}
-                class="flex-1 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-white/30"
-              />
-              <span class="text-white/40">–</span>
-              <input
-                type="time"
-                step="900"
-                bind:value={endTime}
-                placeholder="Ende"
-                class="flex-1 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-white/30"
-              />
-            </div>
-          {/if}
-        </div>
-
-        {#if allDay}
-          <div class="sm:col-span-2">
-            <div class="text-xs text-white/50 mb-2">Datum</div>
-            <div class="flex items-center gap-2">
-              <div class="flex-1 min-w-0">
-                <div class="mb-1 text-[10px] uppercase tracking-wide text-white/40">Von</div>
-                <input
-                  type="date"
-                  bind:value={startDateStr}
-                  class="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-white/30"
-                />
-              </div>
-              <span class="pt-4 text-white/40 shrink-0">–</span>
-              <div class="flex-1 min-w-0">
-                <div class="mb-1 text-[10px] uppercase tracking-wide text-white/40">Bis</div>
-                <input
-                  type="date"
-                  bind:value={endDateStr}
-                  min={startDateStr}
-                  class="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-white/30"
-                />
-              </div>
-            </div>
-          </div>
-        {/if}
-
-        <!-- Location -->
-        <div>
-          <input
-            type="text"
-            bind:value={location}
-            placeholder="Ort (optional)"
-            class="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30 transition"
-          />
-        </div>
-
-        <!-- Recurrence -->
-        <div>
-          <div class="text-xs text-white/50 mb-2">Wiederholung</div>
-          <div class="flex gap-2">
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                recurrence === null
-                  ? 'bg-white/20 border-white/40 text-white'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
-              }`}
-              on:click={() => recurrence = null}
-            >
-              Keine
-            </button>
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                recurrence === 'weekly'
-                  ? 'bg-emerald-500/35 border-emerald-300/70 text-emerald-100'
-                  : 'bg-emerald-500/10 border-emerald-300/25 text-emerald-200/80 hover:bg-emerald-500/20'
-              }`}
-              on:click={() => recurrence = 'weekly'}
-            >
-              Wöchentlich
-            </button>
-            <button
-              type="button"
-              class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 ${
-                recurrence === 'monthly'
-                  ? 'bg-violet-500/35 border-violet-300/70 text-violet-100'
-                  : 'bg-violet-500/10 border-violet-300/25 text-violet-200/80 hover:bg-violet-500/20'
-              }`}
-              on:click={() => recurrence = 'monthly'}
-            >
-              Monatlich
-            </button>
-          </div>
-        </div>
-
-        <!-- Description -->
-        <div class="sm:col-span-2">
-          <textarea
-            bind:value={description}
-            placeholder="Beschreibung (optional)"
-            rows="2"
-            class="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30 resize-none transition"
-          ></textarea>
-        </div>
-
-        <!-- Person Chips -->
-        {#if persons.length > 0}
-          <div>
-            <div class="text-xs text-white/50 mb-2">Personen (optional)</div>
-            <div class="flex flex-wrap gap-2">
-              {#each persons as p (p.id)}
-                {@const selected = personIds.includes(p.id)}
-                {@const c = p.color as string}
-                <button
-                  type="button"
-                  class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 inline-flex items-center gap-2 ${
-                    isHexColor(c)
-                      ? (selected ? 'bg-white/5' : 'bg-white/5 hover:bg-white/10')
-                      : selected
-                        ? (personSelected[c as TagColorKey] ?? 'bg-white/15 border-white/20 text-white')
-                        : (personOutline[c as TagColorKey] ?? 'border-white/15 text-white/70')
-                  }`}
-                  style={personChipStyle(c, selected)}
-                  on:click={() => togglePerson(p.id)}
-                >
-                  <span
-                    class={`w-2.5 h-2.5 rounded-full ${
-                      isHexColor(c) ? '' : tagBg[c as TagColorKey] ?? 'bg-white/40'
-                    }`}
-                    style={isHexColor(c) ? `background-color: ${c}` : ''}
-                    aria-hidden="true"
-                  ></span>
-                  {p.name}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-
-        <!-- Tag Selection (optional) -->
-        {#if tags.length > 0}
-          <div>
-            <div class="text-xs text-white/50 mb-2">Kategorie (optional)</div>
-            <div class="flex flex-wrap gap-2">
-              {#each tags as t (t.id)}
-                {@const selected = tagId === t.id}
-                <button
-                  type="button"
-                  class={`px-3 py-1.5 rounded-full text-sm font-medium border transition active:scale-95 flex items-center gap-1.5 ${
-                    selected
-                      ? 'bg-white/20 border-white/40 text-white'
-                      : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
-                  }`}
-                  on:click={() => tagId = selected ? null : t.id}
-                >
-                  <span
-                    class={`w-2.5 h-2.5 rounded-full ${
-                      isHexColor(t.color) ? '' : tagBg[t.color as TagColorKey] ?? 'bg-white/40'
-                    }`}
-                    style={isHexColor(t.color) ? `background-color: ${t.color}` : ''}
-                  ></span>
-                  {t.name}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-
+  <SideSheet title="Neuen Termin erstellen" subtitle="Plane deine Zeit. Ganz einfach." {onClose} {tone} formId="dashbo-week-event"
+    primaryLabel={saving ? 'Speichern…' : 'Termin erstellen'} disabled={!title.trim() || !calendarReady} busy={saving || todoSaving}>
+    <form class="sheet-form" id="dashbo-week-event" on:submit|preventDefault={submit}>
+      {#if eventError}<p class="text-sm text-red-200" role="alert">{eventError}</p>{/if}
+      <EventSheetFields bind:title bind:startDate={startDateStr} bind:endDate={endDateStr} bind:startTime bind:endTime bind:allDay bind:location bind:recurrence bind:description />
         <!-- ToDos (optional) -->
         {#if todoEnabled}
-          <div class="sm:col-span-2">
-            <div class="flex items-center justify-between">
-              <div class="text-xs text-white/50">ToDos (optional)</div>
-              <button
-                type="button"
-                class="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 active:scale-[0.98] transition text-xs font-medium"
-                on:click={() => (todoSectionOpen = !todoSectionOpen)}
-              >
-                {todoSectionOpen ? 'ToDos ausblenden' : 'ToDo(s) hinzufügen'}
-              </button>
-            </div>
-
+          <div>
+            <EventTodoToggle bind:open={todoSectionOpen} />
             {#if todoSectionOpen}
-              <div class="mt-3 rounded-xl border border-white/10 bg-white/5 p-3">
+              <div class="mt-3 rounded-control border border-white/10 bg-white/5 p-3">
                 <div class="space-y-3">
                   <div class="sm:grid sm:grid-cols-2 sm:gap-3">
                     {#if todoAccounts.length > 1}
@@ -800,7 +491,7 @@
                       </div>
                     {/if}
 
-                    {#if todoListNames.length > 1}
+                    {#if todoSelectedConnectionId !== SUPER_PRODUCTIVITY_ID && todoListNames.length > 1}
                       <div>
                         <div class="text-[11px] uppercase tracking-widest text-white/45 mb-1">Liste</div>
                         <div class="relative">
@@ -830,13 +521,13 @@
 
                   <div class="text-[11px] uppercase tracking-widest text-white/45">Was muss gemacht werden?</div>
                   <textarea
-                    class="w-full min-h-[96px] px-3 py-2 rounded-xl bg-black/20 border border-white/10 text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30"
+                    class="w-full min-h-[96px] px-3 py-2 rounded-control bg-black/20 border border-white/10 text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30"
                     placeholder="Eine Zeile = ein ToDo\nz.B. Müll rausbringen\nEinkaufsliste schreiben"
                     bind:value={todoText}
                   ></textarea>
                   <div class="mt-1 flex items-center justify-between">
                       <div class="flex items-center gap-2 min-w-0">
-                        <div class="text-xs text-white/40 whitespace-nowrap">Fällig (optional)</div>
+                        <div class="text-xs text-white/40 whitespace-nowrap">{todoSelectedConnectionId === SUPER_PRODUCTIVITY_ID ? 'Geplant für' : 'Fällig (optional)'}</div>
                         <div class="flex items-center gap-1">
                           <input
                             type="date"
@@ -870,26 +561,71 @@
             {/if}
           </div>
         {/if}
+      <EventCalendarField {prefillCalendarId} bind:webCalendarId bind:ready={calendarReady} bind:tags bind:persons disabled={saving}
+        onTargetChange={() => { tagId = null; personIds = []; }} />
+        <!-- Person Chips -->
+        {#if persons.length > 0}
+          <div>
+            <div class="text-xs text-white/50 mb-2">Personen (optional)</div>
+            <div class="flex flex-wrap gap-2">
+              {#each persons as p (p.id)}
+                {@const selected = personIds.includes(p.id)}
+                {@const c = p.color as string}
+                <button
+                  type="button"
+                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 inline-flex items-center gap-2 ${
+                    isHexColor(c)
+                      ? (selected ? 'bg-white/5' : 'bg-white/5 hover:bg-white/10')
+                      : selected
+                        ? (personSelected[c as TagColorKey] ?? 'bg-white/15 border-white/20 text-white')
+                        : (personOutline[c as TagColorKey] ?? 'border-white/15 text-white/70')
+                  }`}
+                  style={personChipStyle(c, selected)}
+                  on:click={() => togglePerson(p.id)}
+                >
+                  <span
+                    class={`w-2.5 h-2.5 rounded-full ${
+                      isHexColor(c) ? '' : tagBg[c as TagColorKey] ?? 'bg-white/40'
+                    }`}
+                    style={isHexColor(c) ? `background-color: ${c}` : ''}
+                    aria-hidden="true"
+                  ></span>
+                  {p.name}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
-        <!-- Submit Button -->
-        <button
-          type="submit"
-          disabled={!title.trim() || saving || todoSaving}
-          class="w-full sm:col-span-2 py-3 rounded-xl font-semibold text-lg transition active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed bg-emerald-600 hover:bg-emerald-500 text-white"
-        >
-          {#if saving || todoSaving}
-            <span class="inline-flex items-center gap-2">
-              <svg class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Speichern…
-            </span>
-          {:else}
-            Termin erstellen
-          {/if}
-        </button>
-      </form>
-    </div>
-  </div>
+        <!-- Tag Selection (optional) -->
+        {#if tags.length > 0}
+          <div>
+            <div class="text-xs text-white/50 mb-2">Kategorie (optional)</div>
+            <div class="flex flex-wrap gap-2">
+              {#each tags as t (t.id)}
+                {@const selected = tagId === t.id}
+                <button
+                  type="button"
+                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 flex items-center gap-1.5 ${
+                    selected
+                      ? 'bg-white/20 border-white/40 text-white'
+                      : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
+                  }`}
+                  on:click={() => tagId = selected ? null : t.id}
+                >
+                  <span
+                    class={`w-2.5 h-2.5 rounded-full ${
+                      isHexColor(t.color) ? '' : tagBg[t.color as TagColorKey] ?? 'bg-white/40'
+                    }`}
+                    style={isHexColor(t.color) ? `background-color: ${t.color}` : ''}
+                  ></span>
+                  {t.name}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+    </form>
+  </SideSheet>
 {/if}

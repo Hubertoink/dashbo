@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "externalBin": ["target/muso-linux/bin/dashbo-muso"],
+    "resources": {"target/muso-linux/bin/Muso-LICENSE": "licenses/Muso-LICENSE"}
+  }
+}

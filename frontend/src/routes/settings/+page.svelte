@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { isDesktop } from '$lib/desktop';
+  import { fieldAppearance } from '$lib/livingField/appearance';
+  import DesktopProfiles from '$lib/components/settings/DesktopProfiles.svelte';
+  import VoiceSettings from '$lib/components/settings/VoiceSettings.svelte';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { beforeNavigate, goto } from '$app/navigation';
+  import { provideSettingsDraft } from '$lib/settingsDraft';
+  import SettingsSaveDock from '$lib/components/settings/SettingsSaveDock.svelte';
   import { page } from '$app/stores';
   import { fade, fly } from 'svelte/transition';
   import {
@@ -50,6 +56,8 @@
     setClockStyle,
     uploadBackgroundWithProgress,
     setBackgroundRotateEnabled,
+    setBackgroundLivingFieldEnabled,
+    setLivingFieldAppearance,
     setBackgroundRotateImages,
     listTags,
     createTag,
@@ -114,6 +122,34 @@
   import CalendarItemEditModal from '$lib/components/settings/CalendarItemEditModal.svelte';
   import { getCanInstall, getIsInstalled, pwaPromptInstall, subscribe as pwaSubscribe } from '$lib/pwaInstall';
 
+  const draft = provideSettingsDraft();
+  let pendingNavigation = false;
+  beforeNavigate(nav => {
+    if (!draft.guardNavigation()) return;
+    if (nav.willUnload) { nav.cancel(); return; }
+    if (nav.to?.url.pathname === location.pathname && nav.to.url.search === location.search) return;
+    nav.cancel();
+    if (pendingNavigation || !nav.to) return;
+    pendingNavigation = true;
+    const target = nav.to.url;
+    void draft.allowLeave().then(async allowed => {
+      if (allowed) await goto(target);
+    }).finally(() => pendingNavigation = false);
+  });
+
+  onMount(() => {
+    if (!isDesktop()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/window').then(({getCurrentWindow}) =>
+      getCurrentWindow().onCloseRequested(async event => {
+        if (!(await draft.allowLeave())) event.preventDefault();
+      })
+    ).then(remove => { if (active) unlisten = remove; else remove(); })
+      .catch(() => { if (active) showToast('Der Schließschutz des Fensters konnte nicht aktiviert werden.'); });
+    return () => { active = false; unlisten?.(); };
+  });
+
   let pwaCanInstall = false;
   let pwaIsInstalled = false;
   let pwaInstalling = false;
@@ -130,6 +166,8 @@
   $: returnUrl = $page.url.searchParams.get('from') || '/';
 
   let settings: SettingsDto | null = null;
+  let selectedBackground: string | null = null;
+  let localPreferencesLoaded = false;
   let users: UserDto[] = [];
 
   let persons: PersonDto[] = [];
@@ -140,26 +178,17 @@
   let editingPerson: PersonDto | null = null;
   let editingPersonName = '';
   let editingPersonColor = 'cyan';
-  let editingPersonSaving = false;
   let editingPersonError: string | null = null;
 
   let weatherLocation = '';
-  let weatherSaving = false;
-  let weatherError: string | null = null;
   let weatherToast: string | null = null;
   let weatherToastTimer: ReturnType<typeof setTimeout> | null = null;
 
   let holidaysEnabled = false;
-  let holidaysSaving = false;
-  let holidaysError: string | null = null;
 
   let todoEnabled = true;
-  let todoSaving = false;
-  let todoError: string | null = null;
 
   let hueEnabled = false;
-  let hueSaving = false;
-  let hueError: string | null = null;
   let hueStatus: HueStatusDto | null = null;
   let hueStatusLoading = false;
   let huePairing = false;
@@ -167,41 +196,23 @@
   let huePairMessage: string | null = null;
 
   let todoListNamesText = '';
-  let todoListNamesSaving = false;
-  let todoListNamesError: string | null = null;
 
   let todoDefaultConnectionId: number | null = null;
-  let todoDefaultConnectionSaving = false;
-  let todoDefaultConnectionError: string | null = null;
 
   let newsEnabled = false;
-  let newsSaving = false;
-  let newsError: string | null = null;
 
   let scribbleEnabled = true;
-  let scribbleSaving = false;
-  let scribbleError: string | null = null;
 
   let scribbleStandbySeconds = 20;
-  let scribbleStandbySecondsSaving = false;
-  let scribbleStandbySecondsError: string | null = null;
 
   let scribblePaperLook = true;
-  let scribblePaperLookSaving = false;
-  let scribblePaperLookError: string | null = null;
 
   type NewsFeedId = import('$lib/api').NewsFeedId;
   type NewsLinkTarget = import('$lib/api').NewsLinkTarget;
   let newsFeeds: NewsFeedId[] = ['zeit'];
-  let newsFeedsSaving = false;
-  let newsFeedsError: string | null = null;
   let newsLinkTarget: NewsLinkTarget = 'same';
-  let newsLinkTargetSaving = false;
-  let newsLinkTargetError: string | null = null;
 
   let clockStyle: ClockStyle = 'modern';
-  let clockStyleSaving = false;
-  let clockStyleError: string | null = null;
 
   let dashboardGlassBlurEnabled = false;
   let dashboardTextStyle: ClockStyle = 'modern';
@@ -215,7 +226,6 @@
   let editingTag: TagDto | null = null;
   let editingTagName = '';
   let editingTagColor = 'cyan';
-  let editingTagSaving = false;
   let editingTagError: string | null = null;
 
   const colorBg: Record<TagColorKey, string> = {
@@ -246,20 +256,16 @@
   let uploadError: string | null = null;
 
   let backgroundRotateEnabled = false;
-  let rotateSaving = false;
-  let rotateError: string | null = null;
+  let backgroundLivingFieldEnabled = false;
+  let livingFieldAppearance = fieldAppearance();
 
   let backgroundRotateImages: string[] = [];
-  let rotateImagesSaving = false;
-  let rotateImagesError: string | null = null;
 
   let recurringSuggestionsEnabled = false;
   let recurringSuggestionsWeekly = true;
   let recurringSuggestionsBiweekly = true;
   let recurringSuggestionsMonthly = true;
   let recurringSuggestionsBirthdays = true;
-  let recurringSuggestionsSaving = false;
-  let recurringSuggestionsError: string | null = null;
 
   let folderConfirmOpen = false;
   let pendingFolderFiles: File[] = [];
@@ -323,7 +329,6 @@
   const EDGE_TOKEN_KEY = 'dashbo_edge_token';
   let edgeBaseUrl = '';
   let edgeToken = '';
-  let edgeSaving = false;
   let edgePlayerWidgetEnabled = false;
   let edgeHeosEnabled = false;
   let edgeHeosHosts = '';
@@ -505,63 +510,18 @@
 
   function loadEdgeConfig() {
     if (typeof localStorage === 'undefined') return;
-    edgeBaseUrl = localStorage.getItem(EDGE_BASE_URL_KEY) ?? '';
-    edgeToken = localStorage.getItem(EDGE_TOKEN_KEY) ?? '';
-    edgePlayerWidgetEnabled = localStorage.getItem(EDGE_PLAYER_WIDGET_ENABLED_KEY) === '1';
-    edgeHeosEnabled = localStorage.getItem(EDGE_HEOS_ENABLED_KEY) === '1';
-    edgeHeosHosts = localStorage.getItem(EDGE_HEOS_HOSTS_KEY) ?? '';
+    if (!isDesktop()) {
+      edgeBaseUrl = localStorage.getItem(EDGE_BASE_URL_KEY) ?? '';
+      edgeToken = localStorage.getItem(EDGE_TOKEN_KEY) ?? '';
+      edgePlayerWidgetEnabled = localStorage.getItem(EDGE_PLAYER_WIDGET_ENABLED_KEY) === '1';
+      edgeHeosEnabled = localStorage.getItem(EDGE_HEOS_ENABLED_KEY) === '1';
+      edgeHeosHosts = localStorage.getItem(EDGE_HEOS_HOSTS_KEY) ?? '';
+    }
 
     // Dashboard UI tweaks (local-only)
     dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
     dashboardTextStyle = getDashboardTextStyleFromStorage();
     dashboardBgDimming = getDashboardBgDimmingFromStorage();
-  }
-
-  function saveDashboardGlassBlurEnabled() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, dashboardGlassBlurEnabled ? '1' : '0');
-      }
-      showToast(dashboardGlassBlurEnabled ? 'Dashboard Blur aktiviert' : 'Dashboard Blur deaktiviert');
-    } catch {
-      // ignore
-    }
-  }
-
-  function saveDashboardTextStyle() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(DASHBOARD_TEXT_STYLE_KEY, normalizeClockStyle(dashboardTextStyle));
-      }
-      showToast('Dashboard Schriftstil gespeichert');
-    } catch {
-      // ignore
-    }
-  }
-
-  function saveDashboardBgDimming() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(DASHBOARD_BG_DIMMING_KEY, String(dashboardBgDimming));
-      }
-      showToast(`Hintergrund-Abdunklung: ${dashboardBgDimming} %`);
-    } catch {
-      // ignore
-    }
-  }
-
-  function saveEdgeConfig() {
-    edgeSaving = true;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(EDGE_BASE_URL_KEY, normalizeEdgeBaseUrl(edgeBaseUrl));
-        localStorage.setItem(EDGE_TOKEN_KEY, edgeToken);
-        localStorage.setItem(EDGE_HEOS_HOSTS_KEY, edgeHeosHosts.trim());
-      }
-      showToast('Pi Edge gespeichert');
-    } finally {
-      edgeSaving = false;
-    }
   }
 
   function isLocalhostUrl(rawUrl: string): boolean {
@@ -570,28 +530,6 @@
       return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
     } catch {
       return false;
-    }
-  }
-
-  function saveEdgePlayerWidgetEnabled() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(EDGE_PLAYER_WIDGET_ENABLED_KEY, edgePlayerWidgetEnabled ? '1' : '0');
-      }
-      showToast(edgePlayerWidgetEnabled ? 'Player Widget aktiviert' : 'Player Widget deaktiviert');
-    } catch {
-      // ignore
-    }
-  }
-
-  function saveEdgeHeosEnabled() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(EDGE_HEOS_ENABLED_KEY, edgeHeosEnabled ? '1' : '0');
-      }
-      showToast(edgeHeosEnabled ? 'HEOS aktiviert' : 'HEOS deaktiviert');
-    } catch {
-      // ignore
     }
   }
 
@@ -645,75 +583,95 @@
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  let settingsVersion = 0;
   async function refreshSettings() {
-    settings = await fetchSettings();
-    weatherLocation = settings?.weatherLocation ?? '';
-    holidaysEnabled = Boolean(settings?.holidaysEnabled);
-    todoEnabled = settings?.todoEnabled !== false;
-    hueEnabled = Boolean((settings as any)?.hueEnabled);
-    newsEnabled = Boolean(settings?.newsEnabled);
-    scribbleEnabled = settings?.scribbleEnabled !== false;
-    scribbleStandbySeconds = Number.isFinite(Number(settings?.scribbleStandbySeconds))
+    const version = ++settingsVersion;
+    const loaded = await fetchSettings();
+    if (version !== settingsVersion) return;
+    settings = loaded;
+    weatherLocation = draft.hydrate('weatherLocation', settings?.weatherLocation ?? '');
+    holidaysEnabled = draft.hydrate('holidaysEnabled', Boolean(settings?.holidaysEnabled));
+    todoEnabled = draft.hydrate('todoEnabled', settings?.todoEnabled !== false);
+    hueEnabled = draft.hydrate('hueEnabled', Boolean((settings as any)?.hueEnabled));
+    newsEnabled = draft.hydrate('newsEnabled', Boolean(settings?.newsEnabled));
+    scribbleEnabled = draft.hydrate('scribbleEnabled', settings?.scribbleEnabled !== false);
+    scribbleStandbySeconds = draft.hydrate('scribbleStandbySeconds', Number.isFinite(Number(settings?.scribbleStandbySeconds))
       ? Number(settings?.scribbleStandbySeconds)
-      : 20;
-    scribblePaperLook = settings?.scribblePaperLook !== false;
-    backgroundRotateEnabled = Boolean(settings?.backgroundRotateEnabled);
-    backgroundRotateImages = Array.isArray((settings as any)?.backgroundRotateImages)
+      : 20);
+    scribblePaperLook = draft.hydrate('scribblePaperLook', settings?.scribblePaperLook !== false);
+    backgroundRotateEnabled = draft.hydrate('backgroundRotateEnabled', Boolean(settings?.backgroundRotateEnabled));
+    if (isDesktop()) livingFieldAppearance = draft.hydrate('livingFieldAppearance', fieldAppearance(settings.backgroundLivingFieldAppearance));
+    if (isDesktop()) backgroundLivingFieldEnabled = draft.hydrate('backgroundLivingFieldEnabled', settings.backgroundLivingFieldEnabled === true);
+    backgroundRotateImages = draft.hydrate('backgroundRotateImages', Array.isArray((settings as any)?.backgroundRotateImages)
       ? ((settings as any).backgroundRotateImages as string[]).map((s) => String(s || '').trim()).filter(Boolean)
-      : [];
+      : []);
 
     const listNames = Array.isArray(settings?.todoListNames) ? settings!.todoListNames! : [];
-    todoListNamesText = listNames.length ? listNames.join('\n') : settings?.todoListName ?? '';
+    todoListNamesText = draft.hydrate('todoListNamesText', listNames.length ? listNames.join('\n') : settings?.todoListName ?? '');
 
-    todoDefaultConnectionId =
-      typeof (settings as any)?.todoDefaultConnectionId === 'number' && Number.isFinite((settings as any).todoDefaultConnectionId)
+    todoDefaultConnectionId = draft.hydrate('todoDefaultConnectionId', typeof (settings as any)?.todoDefaultConnectionId === 'number' && Number.isFinite((settings as any).todoDefaultConnectionId)
         ? (settings as any).todoDefaultConnectionId
-        : null;
+        : null);
 
     const feeds = Array.isArray(settings?.newsFeeds) ? settings!.newsFeeds! : [];
-    newsFeeds = (feeds.length ? feeds : ['zeit']) as NewsFeedId[];
-    newsLinkTarget = (settings?.newsLinkTarget === 'external' ? 'external' : 'same') as NewsLinkTarget;
+    newsFeeds = draft.hydrate('newsFeeds', (feeds.length ? feeds : ['zeit']) as NewsFeedId[]);
+    newsLinkTarget = draft.hydrate('newsLinkTarget', (settings?.newsLinkTarget === 'external' ? 'external' : 'same') as NewsLinkTarget);
 
-    clockStyle = normalizeClockStyle((settings as any)?.clockStyle);
+    clockStyle = draft.hydrate('clockStyle', normalizeClockStyle((settings as any)?.clockStyle));
 
-    recurringSuggestionsEnabled = Boolean((settings as any)?.recurringSuggestionsEnabled);
-    recurringSuggestionsWeekly = (settings as any)?.recurringSuggestionsWeekly !== false;
-    recurringSuggestionsBiweekly = (settings as any)?.recurringSuggestionsBiweekly !== false;
-    recurringSuggestionsMonthly = (settings as any)?.recurringSuggestionsMonthly !== false;
-    recurringSuggestionsBirthdays = (settings as any)?.recurringSuggestionsBirthdays !== false;
+    selectedBackground = draft.hydrate('selectedBackground', settings.background ?? null);
+    const recurring = draft.hydrate('recurring', {
+      enabled: !!settings.recurringSuggestionsEnabled,
+      weekly: settings.recurringSuggestionsWeekly !== false,
+      biweekly: settings.recurringSuggestionsBiweekly !== false,
+      monthly: settings.recurringSuggestionsMonthly !== false,
+      birthdays: settings.recurringSuggestionsBirthdays !== false
+    });
+    recurringSuggestionsEnabled = recurring.enabled;
+    recurringSuggestionsWeekly = recurring.weekly;
+    recurringSuggestionsBiweekly = recurring.biweekly;
+    recurringSuggestionsMonthly = recurring.monthly;
+    recurringSuggestionsBirthdays = recurring.birthdays;
   }
 
-  async function saveRecurringSuggestionsSettings() {
-    recurringSuggestionsError = null;
-    recurringSuggestionsSaving = true;
-    try {
-      await setRecurringSuggestionsSettings({
-        enabled: recurringSuggestionsEnabled,
-        weekly: recurringSuggestionsWeekly,
-        biweekly: recurringSuggestionsBiweekly,
-        monthly: recurringSuggestionsMonthly,
-        birthdays: recurringSuggestionsBirthdays,
-      });
-      await refreshSettings();
-      showToast('Gespeichert');
-    } catch {
-      recurringSuggestionsError = 'Speichern fehlgeschlagen.';
-    } finally {
-      recurringSuggestionsSaving = false;
-    }
+  $: if (settings) {
+    draft.field('weatherLocation', 'Wetterort', weatherLocation, setWeatherLocation);
+    draft.field('holidaysEnabled', 'Feiertage', holidaysEnabled, setHolidaysEnabled);
+    draft.field('todoEnabled', 'Aufgaben-Widget', todoEnabled, setTodoEnabled);
+    draft.field('hueEnabled', 'Philips Hue', hueEnabled, setHueEnabled);
+    draft.field('newsEnabled', 'Nachrichten-Widget', newsEnabled, setNewsEnabled);
+    draft.field('scribbleEnabled', 'Notizen-Widget', scribbleEnabled, setScribbleEnabled);
+    draft.field('scribbleStandbySeconds', 'Notizwechsel', scribbleStandbySeconds, setScribbleStandbySeconds);
+    draft.field('scribblePaperLook', 'Papieroptik', scribblePaperLook, setScribblePaperLook);
+    draft.field('backgroundRotateEnabled', 'Hintergrundwechsel', backgroundRotateEnabled, setBackgroundRotateEnabled);
+    if (isDesktop()) draft.field('livingFieldAppearance', 'Living Field', livingFieldAppearance, setLivingFieldAppearance);
+    if (isDesktop()) draft.field('backgroundLivingFieldEnabled', 'Dashboard-Hintergrund', backgroundLivingFieldEnabled, setBackgroundLivingFieldEnabled);
+    draft.field('backgroundRotateImages', 'Bilderauswahl', backgroundRotateImages, setBackgroundRotateImages);
+    draft.field('todoListNamesText', 'Aufgabenlisten', todoListNamesText, value => setTodoListNames(parseTodoListNamesText(value)));
+    draft.field('todoDefaultConnectionId', 'Standard-Aufgabenkonto', todoDefaultConnectionId, setTodoDefaultConnection);
+    draft.field('newsFeeds', 'Nachrichtenquellen', newsFeeds, value => setNewsFeeds(value.length ? [...new Set(value)] : ['zeit']));
+    draft.field('newsLinkTarget', 'Nachrichtenlinks', newsLinkTarget, setNewsLinkTarget);
+    draft.field('clockStyle', 'Uhrstil', clockStyle, setClockStyle);
+    draft.field('selectedBackground', 'Hintergrundbild', selectedBackground, value => value ? setBackground(value) : undefined);
+    draft.field('recurring', 'Terminvorschläge', {
+      enabled: recurringSuggestionsEnabled, weekly: recurringSuggestionsWeekly, biweekly: recurringSuggestionsBiweekly,
+      monthly: recurringSuggestionsMonthly, birthdays: recurringSuggestionsBirthdays
+    }, setRecurringSuggestionsSettings);
   }
 
-  async function saveClockStyleHandler() {
-    clockStyleError = null;
-    clockStyleSaving = true;
-    try {
-      await setClockStyle(clockStyle);
-      await refreshSettings();
-      showToast('Uhrzeit-Stil gespeichert');
-    } catch {
-      clockStyleError = 'Speichern fehlgeschlagen.';
-    } finally {
-      clockStyleSaving = false;
+  $: if (localPreferencesLoaded) {
+    draft.field('dashboardBlur', 'Dashboard-Weichzeichnung', dashboardGlassBlurEnabled,
+      value => localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, value ? '1' : '0'));
+    draft.field('dashboardType', 'Dashboard-Schrift', dashboardTextStyle,
+      value => localStorage.setItem(DASHBOARD_TEXT_STYLE_KEY, normalizeClockStyle(value)));
+    draft.field('dashboardDimming', 'Hintergrund-Abdunklung', dashboardBgDimming,
+      value => localStorage.setItem(DASHBOARD_BG_DIMMING_KEY, String(value)));
+    if (!isDesktop()) {
+      draft.field('edgeUrl', 'Pi-Edge-Adresse', edgeBaseUrl, v => localStorage.setItem(EDGE_BASE_URL_KEY, normalizeEdgeBaseUrl(v)));
+      draft.field('edgeToken', 'Pi-Edge-Schlüssel', edgeToken, v => localStorage.setItem(EDGE_TOKEN_KEY, v));
+      draft.field('edgeHosts', 'HEOS-Geräte', edgeHeosHosts, v => localStorage.setItem(EDGE_HEOS_HOSTS_KEY, v.trim()));
+      draft.field('edgePlayer', 'Musik-Widget', edgePlayerWidgetEnabled, v => localStorage.setItem(EDGE_PLAYER_WIDGET_ENABLED_KEY, v ? '1' : '0'));
+      draft.field('edgeHeos', 'HEOS-Steuerung', edgeHeosEnabled, v => localStorage.setItem(EDGE_HEOS_ENABLED_KEY, v ? '1' : '0'));
     }
   }
 
@@ -725,76 +683,6 @@
       .slice(0, 20);
   }
 
-  async function saveTodoListNamesHandler() {
-    todoListNamesError = null;
-    todoListNamesSaving = true;
-    try {
-      const listNames = parseTodoListNamesText(todoListNamesText);
-      await setTodoListNames(listNames);
-      await refreshSettings();
-    } catch {
-      todoListNamesError = 'Speichern fehlgeschlagen.';
-    } finally {
-      todoListNamesSaving = false;
-    }
-  }
-
-  async function saveTodoDefaultConnectionHandler() {
-    todoDefaultConnectionError = null;
-    todoDefaultConnectionSaving = true;
-    try {
-      await setTodoDefaultConnection(todoDefaultConnectionId);
-      await refreshSettings();
-      showToast('Gespeichert');
-    } catch {
-      todoDefaultConnectionError = 'Speichern fehlgeschlagen.';
-    } finally {
-      todoDefaultConnectionSaving = false;
-    }
-  }
-
-  async function saveNewsFeedsHandler() {
-    newsFeedsError = null;
-    newsFeedsSaving = true;
-    try {
-      const unique = Array.from(new Set((newsFeeds || []).map((f) => f))) as NewsFeedId[];
-      const effective = unique.length ? unique : (['zeit'] as NewsFeedId[]);
-      await setNewsFeeds(effective);
-      await refreshSettings();
-    } catch {
-      newsFeedsError = 'Speichern fehlgeschlagen.';
-    } finally {
-      newsFeedsSaving = false;
-    }
-  }
-
-  async function saveNewsLinkTargetHandler() {
-    newsLinkTargetError = null;
-    newsLinkTargetSaving = true;
-    try {
-      await setNewsLinkTarget(newsLinkTarget);
-      await refreshSettings();
-      showToast('Link-Öffnung gespeichert');
-    } catch {
-      newsLinkTargetError = 'Speichern fehlgeschlagen.';
-    } finally {
-      newsLinkTargetSaving = false;
-    }
-  }
-
-  async function saveBackgroundRotate() {
-    rotateError = null;
-    rotateSaving = true;
-    try {
-      await setBackgroundRotateEnabled(backgroundRotateEnabled);
-      await refreshSettings();
-    } catch {
-      rotateError = 'Speichern fehlgeschlagen.';
-    } finally {
-      rotateSaving = false;
-    }
-  }
-
   function toggleBackgroundRotateImage(img: string) {
     const filename = String(img || '').trim();
     if (!filename) return;
@@ -802,19 +690,6 @@
     if (set.has(filename)) set.delete(filename);
     else set.add(filename);
     backgroundRotateImages = Array.from(set);
-  }
-
-  async function saveBackgroundRotateImages() {
-    rotateImagesError = null;
-    rotateImagesSaving = true;
-    try {
-      await setBackgroundRotateImages(backgroundRotateImages);
-      await refreshSettings();
-    } catch {
-      rotateImagesError = 'Speichern fehlgeschlagen.';
-    } finally {
-      rotateImagesSaving = false;
-    }
   }
 
   async function refreshUsers() {
@@ -826,11 +701,15 @@
   }
 
   async function refreshTags() {
-    tags = await listTags();
+    tags = (await listTags()).map(item => ({
+      ...item, ...draft.hydrate(`tag-${item.id}`, {name:item.name, color:item.color})
+    }));
   }
 
   async function refreshPersons() {
-    persons = await listPersons();
+    persons = (await listPersons()).map(item => ({
+      ...item, ...draft.hydrate(`person-${item.id}`, {name:item.name, color:item.color})
+    }));
   }
 
   async function refreshOutlook() {
@@ -912,13 +791,13 @@
     }
   }
 
-  async function pairHue() {
+  async function pairHue(bridgeUrl?: string) {
     if (!authed) return;
     huePairError = null;
     huePairMessage = null;
     huePairing = true;
     try {
-      await pairHueBridge();
+      await pairHueBridge(bridgeUrl ? {bridgeUrl} : undefined);
       if (!hueEnabled) {
         hueEnabled = true;
         await setHueEnabled(true);
@@ -1005,7 +884,8 @@
     }
   }
 
-  function logout() {
+  async function logout() {
+    if (!(await draft.allowLeave())) return;
     setToken(null);
     authed = false;
     isAdmin = false;
@@ -1073,7 +953,8 @@
     outlookError = null;
     try {
       const { url } = await getOutlookAuthUrl();
-      window.location.href = url;
+      if (url) window.location.href = url;
+      else showToast('Kalenderanmeldung im Browser abschließen.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       outlookError = msg.includes('outlook_not_configured')
@@ -1116,7 +997,7 @@
   }
 
   async function doOutlookSetConnectionColor(id: number, c: TagColorKey) {
-    if (!authed || outlookBusy) return;
+    if (!authed || outlookBusy) throw new Error('Das Outlook-Konto ist gerade nicht verfügbar.');
     outlookBusy = true;
     outlookError = null;
     try {
@@ -1125,6 +1006,7 @@
       await refreshOutlook();
     } catch {
       outlookError = 'Farbe konnte nicht gespeichert werden.';
+      throw new Error(outlookError);
     } finally {
       outlookBusy = false;
     }
@@ -1136,7 +1018,8 @@
     calendarProviderSyncError = null;
     try {
       const { url } = await getGoogleAuthUrl();
-      window.location.href = url;
+      if (url) window.location.href = url;
+      else showToast('Kalenderanmeldung im Browser abschließen.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       calendarProviderSyncError = msg.includes('google_not_configured')
@@ -1327,15 +1210,14 @@
   }
 
   function closeTagEditor() {
-    if (editingTagSaving) return;
     editingTag = null;
     editingTagName = '';
     editingTagColor = 'cyan';
     editingTagError = null;
   }
 
-  async function saveEditingTag() {
-    if (!authed || !editingTag || editingTagSaving) return;
+  function saveEditingTag() {
+    if (!authed || !editingTag) return;
     const name = editingTagName.trim();
     const color = editingTagColor.trim();
     if (!name) {
@@ -1347,20 +1229,11 @@
       return;
     }
 
-    editingTagSaving = true;
-    editingTagError = null;
-    try {
-      await updateTag(editingTag.id, { name, color });
-      editingTag = null;
-      editingTagName = '';
-      editingTagColor = 'cyan';
-      await refreshTags();
-      showToast('Tag gespeichert');
-    } catch {
-      editingTagError = 'Tag konnte nicht gespeichert werden.';
-    } finally {
-      editingTagSaving = false;
-    }
+    const item = editingTag;
+    draft.track(`tag-${item.id}`, item.name, {name:item.name, color:item.color}, {name, color},
+      patch => updateTag(item.id, patch));
+    tags = tags.map(row => row.id === item.id ? {...row, name, color} : row);
+    closeTagEditor();
   }
 
   function onGlobalClick() {
@@ -1373,6 +1246,7 @@
     tagError = null;
     try {
       await deleteTag(id);
+      draft.forget(`tag-${id}`);
       if (editingTag?.id === id) closeTagEditor();
       await refreshTags();
     } catch {
@@ -1445,16 +1319,6 @@
     folderConfirmOpen = false;
     uploadFiles = [];
     if (folderInputEl) folderInputEl.value = '';
-  }
-
-  async function chooseBg(filename: string) {
-    savingBg = true;
-    try {
-      await setBackground(filename);
-      await refreshSettings();
-    } finally {
-      savingBg = false;
-    }
   }
 
   async function doCreateUser() {
@@ -1586,15 +1450,14 @@
   }
 
   function closePersonEditor() {
-    if (editingPersonSaving) return;
     editingPerson = null;
     editingPersonName = '';
     editingPersonColor = 'cyan';
     editingPersonError = null;
   }
 
-  async function saveEditingPerson() {
-    if (!authed || !editingPerson || editingPersonSaving) return;
+  function saveEditingPerson() {
+    if (!authed || !editingPerson) return;
     const name = editingPersonName.trim();
     const color = editingPersonColor.trim();
     if (!name) {
@@ -1606,26 +1469,18 @@
       return;
     }
 
-    editingPersonSaving = true;
-    editingPersonError = null;
-    try {
-      await updatePerson(editingPerson.id, { name, color });
-      editingPerson = null;
-      editingPersonName = '';
-      editingPersonColor = 'cyan';
-      await refreshPersons();
-      showToast('Person gespeichert');
-    } catch {
-      editingPersonError = 'Person konnte nicht gespeichert werden.';
-    } finally {
-      editingPersonSaving = false;
-    }
+    const item = editingPerson;
+    draft.track(`person-${item.id}`, item.name, {name:item.name, color:item.color}, {name, color},
+      patch => updatePerson(item.id, patch));
+    persons = persons.map(row => row.id === item.id ? {...row, name, color} : row);
+    closePersonEditor();
   }
 
   async function doDeletePerson(id: number) {
     personError = null;
     try {
       await deletePerson(id);
+      draft.forget(`person-${id}`);
       if (editingPerson?.id === id) closePersonEditor();
       await refreshPersons();
     } catch {
@@ -1643,6 +1498,7 @@
     });
 
     loadEdgeConfig();
+    localPreferencesLoaded = true;
     const sessionUser = await resolveStoredUser();
     if (!sessionUser) {
       redirectToLogin();
@@ -1665,126 +1521,6 @@
     await refreshHueStatus();
   });
 
-  async function saveWeatherLocation() {
-    if (!authed) return;
-    weatherError = null;
-    weatherSaving = true;
-    try {
-      await setWeatherLocation(weatherLocation);
-      await refreshSettings();
-      showToast('Wetter-Ort gespeichert');
-    } catch {
-      weatherError = 'Fehler beim Speichern.';
-    } finally {
-      weatherSaving = false;
-    }
-  }
-
-  async function saveHolidays() {
-    if (!authed) return;
-    holidaysError = null;
-    holidaysSaving = true;
-    try {
-      await setHolidaysEnabled(holidaysEnabled);
-      await refreshSettings();
-      showToast(holidaysEnabled ? 'Feiertage aktiviert' : 'Feiertage deaktiviert');
-    } catch {
-      holidaysError = 'Fehler beim Speichern.';
-    } finally {
-      holidaysSaving = false;
-    }
-  }
-
-  async function saveTodo() {
-    if (!authed) return;
-    todoError = null;
-    todoSaving = true;
-    try {
-      await setTodoEnabled(todoEnabled);
-      await refreshSettings();
-      showToast(todoEnabled ? 'To-Do aktiviert' : 'To-Do deaktiviert');
-    } catch {
-      todoError = 'Fehler beim Speichern.';
-    } finally {
-      todoSaving = false;
-    }
-  }
-
-  async function saveHue() {
-    if (!authed) return;
-    hueError = null;
-    hueSaving = true;
-    try {
-      await setHueEnabled(hueEnabled);
-      await refreshSettings();
-      await refreshHueStatus();
-      showToast(hueEnabled ? 'Philips Hue aktiviert' : 'Philips Hue deaktiviert');
-    } catch {
-      hueError = 'Fehler beim Speichern.';
-    } finally {
-      hueSaving = false;
-    }
-  }
-
-  async function saveNews() {
-    newsError = null;
-    newsSaving = true;
-    try {
-      await setNewsEnabled(newsEnabled);
-      await refreshSettings();
-      showToast(newsEnabled ? 'News aktiviert' : 'News deaktiviert');
-    } catch {
-      newsError = 'Fehler beim Speichern.';
-    } finally {
-      newsSaving = false;
-    }
-  }
-
-  async function saveScribble() {
-    scribbleError = null;
-    scribbleSaving = true;
-    try {
-      await setScribbleEnabled(scribbleEnabled);
-      await refreshSettings();
-      showToast(scribbleEnabled ? 'Scribble Notizen aktiviert' : 'Scribble Notizen deaktiviert');
-    } catch {
-      scribbleError = 'Fehler beim Speichern.';
-    } finally {
-      scribbleSaving = false;
-    }
-  }
-
-  async function saveScribbleStandbySeconds() {
-    if (!authed) return;
-    scribbleStandbySecondsError = null;
-    scribbleStandbySecondsSaving = true;
-    try {
-      const n = Math.round(Number(scribbleStandbySeconds));
-      await setScribbleStandbySeconds(n);
-      await refreshSettings();
-      showToast('Scribble Standby-Zeit gespeichert');
-    } catch {
-      scribbleStandbySecondsError = 'Fehler beim Speichern.';
-    } finally {
-      scribbleStandbySecondsSaving = false;
-    }
-  }
-
-  async function saveScribblePaperLook() {
-    if (!authed) return;
-    scribblePaperLookError = null;
-    scribblePaperLookSaving = true;
-    try {
-      await setScribblePaperLook(scribblePaperLook);
-      await refreshSettings();
-      showToast(scribblePaperLook ? 'Papier-Look aktiviert' : 'Papier-Look deaktiviert');
-    } catch {
-      scribblePaperLookError = 'Fehler beim Speichern.';
-    } finally {
-      scribblePaperLookSaving = false;
-    }
-  }
-
   function showToast(msg: string) {
     weatherToast = msg;
     if (weatherToastTimer) clearTimeout(weatherToastTimer);
@@ -1795,7 +1531,8 @@
   }
 </script>
 
-<svelte:window on:click={onGlobalClick} />
+
+<svelte:window on:focus={() => { if (isDesktop() && authed) { void refreshOutlook(); void refreshGoogle(); void refreshCalendarProviderSyncTargets(); } }} on:click={onGlobalClick} />
 
 {#if weatherToast}
   <div class="fixed right-4 top-4 z-[60]" in:fly={{ y: -8, duration: 160 }} out:fade={{ duration: 140 }}>
@@ -1805,14 +1542,22 @@
   </div>
 {/if}
 
-<div class="min-h-screen bg-zinc-950 text-white">
-  <div class="max-w-3xl mx-auto px-4 py-8">
-    <!-- Header -->
-    <div class="flex items-center justify-between mb-8">
-      <h1 class="text-3xl font-bold">Einstellungen</h1>
-      <a class="text-white/60 hover:text-white text-sm" href={returnUrl}>← Zurück</a>
+<div class="settings-shell min-h-screen bg-zinc-950 text-white">
+  <SettingsSaveDock onSaved={refreshSettings} />
+  <header class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/95 backdrop-blur-md">
+    <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+      <a class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10" href={returnUrl} aria-label="Zurück" title="Zurück">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+      </a>
+      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Einstellungen</h1>
     </div>
+  </header>
+  <div class="max-w-3xl mx-auto px-4 py-6">
 
+    {#if isDesktop()}
+      <DesktopProfiles {me} />
+      {#if me}<VoiceSettings />{/if}
+    {:else}
     <AccountSection
       {authed}
       {isAdmin}
@@ -1888,7 +1633,8 @@
       </div>
     </section>
 
-    {#if showFirstRunWizard}
+    {/if}
+    {#if showFirstRunWizard && !isDesktop()}
       <FirstRunSection
         {isAdmin}
         {wizardNeedsUsers}
@@ -1924,9 +1670,6 @@
       bind:recurringSuggestionsBiweekly
       bind:recurringSuggestionsMonthly
       bind:recurringSuggestionsBirthdays
-      {recurringSuggestionsSaving}
-      {recurringSuggestionsError}
-      {saveRecurringSuggestionsSettings}
       {tags}
       bind:newTagName
       bind:newTagColor
@@ -1968,21 +1711,9 @@
       {settings}
       {outlookConnections}
       bind:weatherLocation
-      {weatherSaving}
-      {weatherError}
-      {saveWeatherLocation}
       bind:holidaysEnabled
-      {holidaysSaving}
-      {holidaysError}
-      {saveHolidays}
       bind:todoEnabled
-      {todoSaving}
-      {todoError}
-      {saveTodo}
       bind:hueEnabled
-      {hueSaving}
-      {hueError}
-      {saveHue}
       {hueStatus}
       {hueStatusLoading}
       {refreshHueStatus}
@@ -1991,62 +1722,28 @@
       {huePairMessage}
       {pairHue}
       bind:todoListNamesText
-      {todoListNamesSaving}
-      {todoListNamesError}
-      saveTodoListNames={saveTodoListNamesHandler}
       bind:todoDefaultConnectionId
-      {todoDefaultConnectionSaving}
-      {todoDefaultConnectionError}
-      saveTodoDefaultConnection={saveTodoDefaultConnectionHandler}
       bind:newsEnabled
-      {newsSaving}
-      {newsError}
-      {saveNews}
       bind:scribbleEnabled
-      {scribbleSaving}
-      {scribbleError}
-      {saveScribble}
       bind:scribbleStandbySeconds
-      {scribbleStandbySecondsSaving}
-      {scribbleStandbySecondsError}
-      {saveScribbleStandbySeconds}
       bind:scribblePaperLook
-      {scribblePaperLookSaving}
-      {scribblePaperLookError}
-      {saveScribblePaperLook}
       bind:newsFeeds
-      {newsFeedsSaving}
-      {newsFeedsError}
-      saveNewsFeeds={saveNewsFeedsHandler}
       bind:newsLinkTarget
-      {newsLinkTargetSaving}
-      {newsLinkTargetError}
-      saveNewsLinkTarget={saveNewsLinkTargetHandler}
       bind:clockStyle
-      {clockStyleSaving}
-      {clockStyleError}
-      saveClockStyle={saveClockStyleHandler}
       bind:edgeBaseUrl
       bind:edgeToken
-      {edgeSaving}
       bind:edgePlayerWidgetEnabled
-      {saveEdgePlayerWidgetEnabled}
       openEdgeSetup={() => (edgeSetupOpen = true)}
-      {saveEdgeConfig}
       {testEdgeConnection}
       {edgeTestBusy}
       {edgeTestMessage}
       {edgeTestOk}
       bind:edgeHeosEnabled
-      {saveEdgeHeosEnabled}
       bind:edgeHeosHosts
       {isLocalhostUrl}
       bind:dashboardGlassBlurEnabled
-      {saveDashboardGlassBlurEnabled}
       bind:dashboardTextStyle
-      {saveDashboardTextStyle}
       bind:dashboardBgDimming
-      {saveDashboardBgDimming}
       {heosGroupPlayers}
       {heosGroupSelected}
       {heosGroupBusy}
@@ -2064,14 +1761,10 @@
       {dissolveHeosGroupByPid}
       {getHeosGroupLeaderPid}
       bind:backgroundRotateEnabled
-      {rotateSaving}
-      {rotateError}
-      {saveBackgroundRotate}
+      bind:backgroundLivingFieldEnabled
+      bind:livingFieldAppearance
       bind:backgroundRotateImages
-      {rotateImagesSaving}
-      {rotateImagesError}
       {toggleBackgroundRotateImage}
-      {saveBackgroundRotateImages}
       {uploadFiles}
       {savingBg}
       {uploadProgress}
@@ -2080,13 +1773,14 @@
       bind:folderInputEl
       {onChooseUploadFilesFrom}
       {doUpload}
-      {chooseBg}
+      {selectedBackground}
+      chooseBg={filename => {selectedBackground = filename}}
       {deletingBg}
       {requestDeleteBg}
     />
 
     <!-- Admin Section -->
-    {#if authed && isAdmin}
+    {#if authed && isAdmin && !isDesktop()}
       <UsersSection
         {authed}
         {isAdmin}
@@ -2128,7 +1822,6 @@
   title="Tag bearbeiten"
   bind:name={editingTagName}
   bind:color={editingTagColor}
-  saving={editingTagSaving}
   error={editingTagError}
   {colorBg}
   {colorNames}
@@ -2143,7 +1836,6 @@
   title="Person bearbeiten"
   bind:name={editingPersonName}
   bind:color={editingPersonColor}
-  saving={editingPersonSaving}
   error={editingPersonError}
   {colorBg}
   {colorNames}

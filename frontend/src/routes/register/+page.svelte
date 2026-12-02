@@ -79,7 +79,7 @@
       />
 
       <button
-        class="h-12 rounded-xl bg-white/20 hover:bg-white/25 font-semibold disabled:opacity-40"
+        class="dashbo-primary h-12 rounded-xl font-semibold disabled:opacity-40"
         type="button"
         on:click={submit}
         disabled={busy}

@@ -1,207 +1,84 @@
 <script lang="ts">
-  import { onMount, onDestroy, createEventDispatcher } from 'svelte';
-
+  import { onMount, createEventDispatcher } from 'svelte';
   export let width = 400;
   export let height = 300;
   export let strokeColor = '#000000';
   export let strokeWidth = 5;
   export let backgroundColor = 'transparent';
 
-  const dispatch = createEventDispatcher<{
-    save: { imageData: string };
-    change: void;
-  }>();
-
+  const dispatch = createEventDispatcher<{ save: {imageData:string}; change:boolean }>();
   let canvas: HTMLCanvasElement;
   let ctx: CanvasRenderingContext2D | null = null;
-  let isDrawing = false;
-  let lastX = 0;
-  let lastY = 0;
-
-  // Undo history
+  let blank: ImageData;
   let history: ImageData[] = [];
-  const MAX_HISTORY = 20;
-
+  let pointer: number | null = null;
+  let last = {x:0,y:0};
   onMount(() => {
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (ctx && backgroundColor !== 'transparent') {
-      ctx.fillStyle = backgroundColor;
-      ctx.fillRect(0, 0, width, height);
-    }
-    saveToHistory();
+    ctx = canvas.getContext('2d',{willReadFrequently:true});
+    if (!ctx) return;
+    if (backgroundColor !== 'transparent') { ctx.fillStyle=backgroundColor; ctx.fillRect(0,0,width,height); }
+    blank=ctx.getImageData(0,0,width,height);
+    history=[blank];
   });
-
-  function getCoords(e: PointerEvent | TouchEvent): { x: number; y: number } {
-    const rect = canvas.getBoundingClientRect();
-    let clientX: number, clientY: number;
-
-    if ('touches' in e && e.touches.length > 0) {
-      clientX = e.touches[0].clientX;
-      clientY = e.touches[0].clientY;
-    } else if ('clientX' in e) {
-      clientX = e.clientX;
-      clientY = e.clientY;
-    } else {
-      return { x: 0, y: 0 };
-    }
-
-    // Scale coordinates if canvas is resized via CSS
-    const scaleX = width / rect.width;
-    const scaleY = height / rect.height;
-
-    return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY,
-    };
+  function coords(e: PointerEvent) {
+    const rect=canvas.getBoundingClientRect();
+    return {x:(e.clientX-rect.left)*width/rect.width,y:(e.clientY-rect.top)*height/rect.height};
   }
-
-  function handlePointerDown(e: PointerEvent) {
-    if (e.pointerType === 'touch') return; // Handle via touch events
+  function down(e:PointerEvent) {
+    if (!ctx || !e.isPrimary || e.button !== 0 || pointer !== null) return;
     e.preventDefault();
-    startDrawing(e);
-    canvas.setPointerCapture(e.pointerId);
-  }
-
-  function handlePointerMove(e: PointerEvent) {
-    if (e.pointerType === 'touch') return;
-    if (!isDrawing) return;
-    e.preventDefault();
-    draw(e);
-  }
-
-  function handlePointerUp(e: PointerEvent) {
-    if (e.pointerType === 'touch') return;
-    stopDrawing();
-    canvas.releasePointerCapture(e.pointerId);
-  }
-
-  function handleTouchStart(e: TouchEvent) {
-    e.preventDefault();
-    if (e.touches.length !== 1) return;
-    startDrawing(e);
-  }
-
-  function handleTouchMove(e: TouchEvent) {
-    e.preventDefault();
-    if (!isDrawing || e.touches.length !== 1) return;
-    draw(e);
-  }
-
-  function handleTouchEnd(e: TouchEvent) {
-    e.preventDefault();
-    stopDrawing();
-  }
-
-  function startDrawing(e: PointerEvent | TouchEvent) {
-    isDrawing = true;
-    const coords = getCoords(e);
-    lastX = coords.x;
-    lastY = coords.y;
-  }
-
-  function draw(e: PointerEvent | TouchEvent) {
-    if (!ctx || !isDrawing) return;
-
-    const coords = getCoords(e);
-    const x = coords.x;
-    const y = coords.y;
-
-    // Get pressure for stylus (0-1)
-    let pressure = 0.5;
-    if ('pressure' in e && typeof e.pressure === 'number' && e.pressure > 0) {
-      pressure = e.pressure;
-    }
-    const dynamicWidth = strokeWidth * (0.5 + pressure * 0.8);
-
+    pointer=e.pointerId;
+    canvas.setPointerCapture(pointer);
+    last=coords(e);
     ctx.beginPath();
-    ctx.moveTo(lastX, lastY);
-    ctx.lineTo(x, y);
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = dynamicWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+    ctx.fillStyle=strokeColor;
+    ctx.arc(last.x,last.y,strokeWidth/2,0,Math.PI*2);
+    ctx.fill();
+  }
+  function move(e:PointerEvent) {
+    if (!ctx || e.pointerId!==pointer) return;
+    const point=coords(e);
+    ctx.beginPath();
+    ctx.strokeStyle=strokeColor;
+    ctx.lineWidth=strokeWidth*(.5+(e.pressure || .5)*.8);
+    ctx.lineCap=ctx.lineJoin='round';
+    ctx.moveTo(last.x,last.y);
+    ctx.lineTo(point.x,point.y);
     ctx.stroke();
-
-    lastX = x;
-    lastY = y;
-    dispatch('change');
+    last=point;
   }
-
-  function stopDrawing() {
-    if (isDrawing) {
-      isDrawing = false;
-      saveToHistory();
-    }
+  function finish(e:PointerEvent) {
+    if (!ctx || e.pointerId!==pointer) return;
+    pointer=null;
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    history=[...history.slice(-19),ctx.getImageData(0,0,width,height)];
+    dispatch('change',!isEmpty());
   }
-
-  function saveToHistory() {
-    if (!ctx) return;
-    const imageData = ctx.getImageData(0, 0, width, height);
-    history = [...history.slice(-(MAX_HISTORY - 1)), imageData];
-  }
-
   export function undo() {
-    if (!ctx || history.length <= 1) return;
-    history = history.slice(0, -1);
-    const prev = history[history.length - 1];
-    if (prev) {
-      ctx.putImageData(prev, 0, 0);
-      dispatch('change');
-    }
+    if (!ctx || history.length<=1) return;
+    history=history.slice(0,-1);
+    ctx.putImageData(history[history.length-1]!,0,0);
+    dispatch('change',!isEmpty());
   }
-
   export function clear() {
-    if (!ctx) return;
-    ctx.clearRect(0, 0, width, height);
-    if (backgroundColor !== 'transparent') {
-      ctx.fillStyle = backgroundColor;
-      ctx.fillRect(0, 0, width, height);
-    }
-    saveToHistory();
-    dispatch('change');
+    if (!ctx || isEmpty()) return;
+    ctx.putImageData(blank,0,0);
+    history=[...history.slice(-19),blank];
+    dispatch('change',false);
   }
-
-  export function getImageData(): string {
-    return canvas.toDataURL('image/png');
+  export function isEmpty():boolean {
+    const frame=history[history.length-1];
+    if (!frame || frame===blank) return true;
+    return frame.data.every((byte,i)=>byte===blank.data[i]);
   }
-
-  export function isEmpty(): boolean {
-    if (!ctx) return true;
-    const imageData = ctx.getImageData(0, 0, width, height);
-    const data = imageData.data;
-    // Check if all pixels are transparent or background color
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] > 0) return false; // Has visible pixels
-    }
-    return true;
-  }
-
-  export function save() {
-    dispatch('save', { imageData: getImageData() });
-  }
+  export function getImageData():string { return canvas.toDataURL('image/png'); }
+  export function save() { dispatch('save',{imageData:getImageData()}); }
 </script>
 
-<canvas
-  bind:this={canvas}
-  {width}
-  {height}
-  class="touch-none cursor-crosshair rounded-xl border border-white/20"
-  style="background: {backgroundColor === 'transparent' ? 'rgba(255,255,255,0.05)' : backgroundColor};"
-  on:pointerdown={handlePointerDown}
-  on:pointermove={handlePointerMove}
-  on:pointerup={handlePointerUp}
-  on:pointerleave={handlePointerUp}
-  on:touchstart={handleTouchStart}
-  on:touchmove={handleTouchMove}
-  on:touchend={handleTouchEnd}
-  on:touchcancel={handleTouchEnd}
-></canvas>
+<canvas bind:this={canvas} {width} {height} aria-label="Zeichenfläche für die Notiz"
+  on:pointerdown={down} on:pointermove={move} on:pointerup={finish}
+  on:pointercancel={finish} on:lostpointercapture={finish}></canvas>
 
 <style>
-  canvas {
-    touch-action: none;
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    user-select: none;
-  }
+  canvas {display:block;width:100%;height:auto;max-width:100%;border-radius:var(--dialog-control-radius);cursor:crosshair;touch-action:none;user-select:none;-webkit-touch-callout:none;}
 </style>

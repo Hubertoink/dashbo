@@ -36,9 +36,10 @@
     {#if weather?.ok}
       <div class="text-base md:text-lg font-semibold">{weather.description ?? 'Wetter'}</div>
       <div class="text-sm opacity-80">{weather.city ?? ''}</div>
+      {#if weather.stale}<div class="text-xs opacity-70">Stand {new Date(weather.fetchedAt).toLocaleString('de-DE')}</div>{/if}
     {:else}
       <div class="text-base md:text-lg font-semibold">Wetter</div>
-      <div class="text-sm opacity-80">nicht konfiguriert</div>
+      <div class="text-sm opacity-80">{weather && !weather.ok && weather.error !== 'weather_not_configured' ? 'nicht verfügbar' : 'nicht konfiguriert'}</div>
     {/if}
   </div>
 </div>

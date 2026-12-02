@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { pushToast } from '$lib/stores/toast';
+  import DeleteEventSheet from "./DeleteEventSheet.svelte";
   import { onDestroy, onMount } from 'svelte';
   import type { EventDto, HolidayDto, TagColorKey, TodoItemDto } from '$lib/api';
   import { deleteEvent, updateEvent } from '$lib/api';
@@ -36,6 +38,7 @@
 
   // ToDo props
   export let todosByDay: Map<number, TodoItemDto[]> = new Map();
+  export let onEditTodo: (item: TodoItemDto) => void = () => {};
   export let onToggleTodo: (item: TodoItemDto) => void = () => {};
   export let onAddTodo: (dueDate: Date) => void = () => {};
   export let onTodoDrop: (todoData: { connectionId: number; listId: string; taskId: string; title: string }, targetDate: Date) => void = () => {};
@@ -170,6 +173,10 @@
     return ps.map((p) => ({ name: p.name, color: p.color }));
   }
 
+  function sameOccurrence(a: EventDto | null, b: EventDto) {
+    return !!a && a.source === b.source && (a.occurrenceId ?? `${a.id}:${a.startAt}`) === (b.occurrenceId ?? `${b.id}:${b.startAt}`);
+  }
+
   function isOutlookEvent(eventItem: EventDto): boolean {
     return eventItem.source === 'outlook';
   }
@@ -259,21 +266,24 @@
 
   let deleteConfirmEvent: EventDto | null = null;
   let deleting = false;
+  let deleteError: string | null = null;
 
   function requestDelete(event: EventDto) {
     if (isOutlookEvent(event)) return;
+    deleteError = null;
     deleteConfirmEvent = event;
   }
 
-  async function confirmDelete() {
+  async function confirmDelete(scope: 'series' | 'occurrence' = 'series') {
     if (!deleteConfirmEvent || deleting) return;
     deleting = true;
+    deleteError = null;
     try {
-      await deleteEvent(deleteConfirmEvent.id);
+      await deleteEvent(deleteConfirmEvent, {scope, occurrenceStartAt: deleteConfirmEvent.startAt});
       deleteConfirmEvent = null;
       onEventDeleted();
     } catch (err) {
-      console.error('Delete event failed:', err);
+      deleteError = err instanceof Error ? err.message : 'Termin konnte nicht gelöscht werden.';
     } finally {
       deleting = false;
     }
@@ -713,7 +723,7 @@
     try {
       const settleMs = 240;
       await Promise.all([
-        updateEvent(dragEvent.id, {
+        updateEvent(dragEvent, {
           startAt: newStart.toISOString(),
           endAt: newEnd.toISOString()
         }),
@@ -721,7 +731,7 @@
       ]);
       onEventMoved();
     } catch (err) {
-      console.error('Failed to move event:', err);
+      pushToast(err instanceof Error ? err.message : 'Termin konnte nicht verschoben werden.', 'error');
     } finally {
       dragSaving = false;
       dragEvent = null;
@@ -984,7 +994,7 @@
                   style={eventTileStyle(color)}
                   title={isOutlook ? 'Outlook' : 'Termin bearbeiten'}
                   on:click|stopPropagation={() => {
-                    if (!isOutlook) onEditEvent(e);
+                    onEditEvent(e);
                   }}
                 >
                   <div class="flex items-center gap-1.5 min-w-0">
@@ -1016,24 +1026,21 @@
 
             <!-- ToDos with due date on this day -->
             {#each dayTodos as todo (todo.taskId + ':' + todo.listId + ':' + todo.connectionId)}
-              <button
-                type="button"
+              <div
                 class="w-full text-left rounded-lg px-2 py-1.5 border text-xs transition active:scale-[0.99] bg-emerald-500/20 border-emerald-400/30 hover:bg-emerald-500/30 flex items-center gap-2"
-                on:click|stopPropagation={() => onToggleTodo(todo)}
                 title={todo.dueAt ? `Fällig: ${new Date(todo.dueAt).toLocaleDateString('de-DE')}` : 'ToDo'}
               >
-                <span
+                <button type="button" on:click|stopPropagation={() => onToggleTodo(todo)} aria-label={`Erledigt: ${todo.title}`} aria-pressed={todo.completed}
                   class="w-4 h-4 shrink-0 rounded border grid place-items-center border-emerald-400/50 bg-emerald-500/10"
-                  aria-hidden="true"
                 >
                   {#if todo.completed}
                     <svg class="w-3 h-3 text-emerald-300" viewBox="0 0 20 20" fill="currentColor">
                       <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
                     </svg>
                   {/if}
-                </span>
-                <span class="truncate flex-1 text-emerald-100">{todo.title}</span>
-              </button>
+                </button>
+                <button type="button" class="truncate flex-1 text-left text-emerald-100" on:click|stopPropagation={() => onEditTodo(todo)}>{todo.title}</button>
+              </div>
             {/each}
 
             {#each daySuggestions as s (s.suggestionKey)}
@@ -1174,7 +1181,7 @@
             {@const ePersons = eventPersons(e)}
             {@const isCompact = seg.colCount > 1}
             {@const isOutlook = isOutlookEvent(e)}
-            {@const isDragging = dragEvent?.id === e.id && (dragMoving || dragDropping)}
+            {@const isDragging = sameOccurrence(dragEvent, e) && (dragMoving || dragDropping)}
             <div
               class={`absolute px-0.5 ${isDragging ? 'opacity-0 pointer-events-none' : ''}`}
               style={segmentStyle(seg)}
@@ -1183,7 +1190,7 @@
                 <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
                 <div
                   data-event-tile="1"
-                  class={`w-full h-full text-left rounded-xl px-2 py-1 border text-xs leading-tight overflow-hidden select-none touch-none ${eventTileBgClass(color)} ${seg.isContinuation ? 'border-dashed opacity-90' : ''} ${isOutlook ? 'cursor-default border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : 'cursor-grab'} ${isCompact || isOutlook ? '' : 'pr-9'} ${dragSaving && dragEvent?.id === e.id ? 'animate-pulse' : ''}`}
+                  class={`w-full h-full text-left rounded-xl px-2 py-1 border text-xs leading-tight overflow-hidden select-none touch-none ${eventTileBgClass(color)} ${seg.isContinuation ? 'border-dashed opacity-90' : ''} ${isOutlook ? 'cursor-default border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : 'cursor-grab'} ${isCompact || isOutlook ? '' : 'pr-9'} ${dragSaving && sameOccurrence(dragEvent, e) ? 'animate-pulse' : ''}`}
                   style={eventTileStyle(color)}
                   title={isOutlook ? 'Outlook' : 'Termin bearbeiten oder ziehen'}
                   role="button"
@@ -1195,10 +1202,10 @@
                   on:pointerup={endDrag}
                   on:pointercancel={cancelDrag}
                   on:click|stopPropagation={() => {
-                    if (!dragMoving && !isOutlook) onEditEvent(e);
+                    if (!dragMoving && !dragSaving) onEditEvent(e);
                   }}
                   on:keydown={(ev) => {
-                    if (!isOutlook && (ev.key === 'Enter' || ev.key === ' ')) {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
                       ev.preventDefault();
                       onEditEvent(e);
                     }
@@ -1374,59 +1381,7 @@
   }
 </style>
 
-<!-- Delete Confirmation Modal -->
 {#if deleteConfirmEvent}
-  <div
-    class={`fixed inset-0 z-[60] flex items-center justify-center backdrop-blur-sm ${tone === 'dark' ? 'bg-black/35' : 'bg-black/60'}`}
-    transition:fade={{ duration: 150 }}
-    on:click|self={cancelDelete}
-    on:keydown={(e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        cancelDelete();
-      }
-    }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="0"
-  >
-    <div
-      class={`mx-4 max-w-sm w-full backdrop-blur-xl rounded-2xl overflow-hidden ${tone === 'dark' ? 'bg-white/96 border border-black/12 text-zinc-900' : 'bg-neutral-900/95 border border-white/10 text-white'}`}
-      in:scale={{ start: 0.9, duration: 200 }}
-      out:scale={{ start: 0.9, duration: 150 }}
-    >
-      <div class="p-5 text-center">
-        <div class="w-14 h-14 mx-auto mb-4 rounded-full bg-rose-500/20 flex items-center justify-center">
-          <svg class="w-7 h-7 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-            />
-          </svg>
-        </div>
-        <h3 class="text-lg font-semibold mb-1">Termin löschen?</h3>
-        <p class="text-sm text-white/60 mb-1 truncate px-2">„{deleteConfirmEvent.title}"</p>
-        <p class="text-xs text-white/40">Diese Aktion kann nicht rückgängig gemacht werden.</p>
-      </div>
-      <div class="flex border-t border-white/10">
-        <button
-          type="button"
-          class="flex-1 py-3 text-center font-medium text-white/70 hover:bg-white/5 active:bg-white/10 transition"
-          on:click={cancelDelete}
-          disabled={deleting}
-        >
-          Abbrechen
-        </button>
-        <button
-          type="button"
-          class="flex-1 py-3 text-center font-semibold text-rose-300 hover:bg-rose-500/10 active:bg-rose-500/20 transition"
-          on:click={confirmDelete}
-          disabled={deleting}
-        >
-          {deleting ? 'Löschen…' : 'Löschen'}
-        </button>
-      </div>
-    </div>
-  </div>
+  <DeleteEventSheet title={deleteConfirmEvent.title} saving={deleting} error={deleteError} onCancel={cancelDelete} onDelete={() => confirmDelete()}
+    onOccurrence={deleteConfirmEvent.recurrence?.freq ? () => confirmDelete('occurrence') : undefined} />
 {/if}

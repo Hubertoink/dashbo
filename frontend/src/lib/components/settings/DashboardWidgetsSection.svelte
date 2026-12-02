@@ -1,8 +1,19 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
+  let bridgeIp = '';
+  import { settingsDraft } from '$lib/settingsDraft';
+  const draft = settingsDraft();
+  let desktopMusic = false;
+  let musicReady = false;
+  $: if (musicReady) draft.field('desktopMusic', 'Muso-Widget', desktopMusic,
+    enabled => localStorage.setItem('dashbo_muso_enabled', enabled ? '1' : '0'));
+  import { isDesktop } from '$lib/desktop';
+  import DesktopTaskSettings from '$lib/components/settings/DesktopTaskSettings.svelte';
+  import { onMount, tick } from 'svelte';
   import type { HueStatusDto, NewsFeedId, OutlookConnectionDto, SettingsDto } from '$lib/api';
 
   import DashboardPreview from '$lib/components/DashboardPreview.svelte';
+  import AccentPicker from './AccentPicker.svelte';
+  import TouchKeyboardSettings from './TouchKeyboardSettings.svelte';
   import WidgetSettingsCard from '$lib/components/WidgetSettingsCard.svelte';
   import { CLOCK_STYLE_OPTIONS, clockStyleClasses, type ClockStyle } from '$lib/clockStyle';
   import {
@@ -19,85 +30,43 @@
   export let settings: SettingsDto | null;
 
   export let weatherLocation: string;
-  export let weatherSaving: boolean;
-  export let weatherError: string | null;
-  export let saveWeatherLocation: () => void | Promise<void>;
 
   export let holidaysEnabled: boolean;
-  export let holidaysSaving: boolean;
-  export let holidaysError: string | null;
-  export let saveHolidays: () => void | Promise<void>;
 
   export let todoEnabled: boolean;
-  export let todoSaving: boolean;
-  export let todoError: string | null;
-  export let saveTodo: () => void | Promise<void>;
 
   export let hueEnabled: boolean;
-  export let hueSaving: boolean;
-  export let hueError: string | null;
-  export let saveHue: () => void | Promise<void>;
   export let hueStatus: HueStatusDto | null;
   export let hueStatusLoading: boolean;
   export let refreshHueStatus: () => void | Promise<void>;
   export let huePairing: boolean;
   export let huePairError: string | null;
   export let huePairMessage: string | null;
-  export let pairHue: () => void | Promise<void>;
+  export let pairHue: (bridgeUrl?: string) => void | Promise<void>;
 
   export let todoListNamesText: string;
-  export let todoListNamesSaving: boolean;
-  export let todoListNamesError: string | null;
-  export let saveTodoListNames: () => void | Promise<void>;
 
   export let outlookConnections: OutlookConnectionDto[];
   export let todoDefaultConnectionId: number | null;
-  export let todoDefaultConnectionSaving: boolean;
-  export let todoDefaultConnectionError: string | null;
-  export let saveTodoDefaultConnection: () => void | Promise<void>;
 
   export let newsEnabled: boolean;
-  export let newsSaving: boolean;
-  export let newsError: string | null;
-  export let saveNews: () => void | Promise<void>;
 
   export let scribbleEnabled: boolean;
-  export let scribbleSaving: boolean;
-  export let scribbleError: string | null;
-  export let saveScribble: () => void | Promise<void>;
 
   export let scribbleStandbySeconds: number;
-  export let scribbleStandbySecondsSaving: boolean;
-  export let scribbleStandbySecondsError: string | null;
-  export let saveScribbleStandbySeconds: () => void | Promise<void>;
 
   export let scribblePaperLook: boolean;
-  export let scribblePaperLookSaving: boolean;
-  export let scribblePaperLookError: string | null;
-  export let saveScribblePaperLook: () => void | Promise<void>;
 
   export let newsFeeds: NewsFeedId[];
-  export let newsFeedsSaving: boolean;
-  export let newsFeedsError: string | null;
-  export let saveNewsFeeds: () => void | Promise<void>;
   export let newsLinkTarget: import('$lib/api').NewsLinkTarget;
-  export let newsLinkTargetSaving: boolean;
-  export let newsLinkTargetError: string | null;
-  export let saveNewsLinkTarget: () => void | Promise<void>;
 
   export let clockStyle: ClockStyle;
-  export let clockStyleSaving: boolean;
-  export let clockStyleError: string | null;
-  export let saveClockStyle: () => void | Promise<void>;
 
   export let edgeBaseUrl: string;
   export let edgeToken: string;
-  export let edgeSaving: boolean;
   export let edgePlayerWidgetEnabled: boolean;
-  export let saveEdgePlayerWidgetEnabled: () => void | Promise<void>;
   export let openEdgeSetup: () => void;
 
-  export let saveEdgeConfig: () => void | Promise<void>;
 
   export let testEdgeConnection: () => void | Promise<void>;
   export let edgeTestBusy: boolean;
@@ -105,18 +74,14 @@
   export let edgeTestOk: boolean | null;
 
   export let edgeHeosEnabled: boolean;
-  export let saveEdgeHeosEnabled: () => void | Promise<void>;
   export let edgeHeosHosts: string;
   export let isLocalhostUrl: (url: string) => boolean;
 
   export let dashboardGlassBlurEnabled: boolean;
-  export let saveDashboardGlassBlurEnabled: () => void | Promise<void>;
 
   export let dashboardTextStyle: ClockStyle;
-  export let saveDashboardTextStyle: () => void | Promise<void>;
 
   export let dashboardBgDimming: number;
-  export let saveDashboardBgDimming: () => void | Promise<void>;
 
   type HeosPlayerDto = { pid: number; name: string; model?: string };
   export let heosGroupPlayers: HeosPlayerDto[];
@@ -245,13 +210,16 @@
   }
 
   onMount(() => {
+    if (isDesktop()) {
+      desktopMusic = draft.hydrate('desktopMusic', localStorage.getItem('dashbo_muso_enabled') !== '0');
+      musicReady = true;
+    }
     initMusicDebug();
-  });
-
-  onDestroy(() => {
-    window.removeEventListener('resize', updateTodoDefaultAccountMenuPosition);
-    window.removeEventListener('scroll', updateTodoDefaultAccountMenuPosition, true);
-    if (musicDebugMessageTimer) clearTimeout(musicDebugMessageTimer);
+    return () => {
+      window.removeEventListener('resize', updateTodoDefaultAccountMenuPosition);
+      window.removeEventListener('scroll', updateTodoDefaultAccountMenuPosition, true);
+      if (musicDebugMessageTimer) clearTimeout(musicDebugMessageTimer);
+    };
   });
 
   type TodoAccountOption = { id: number | null; label: string; color?: string };
@@ -323,6 +291,8 @@
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
     <div class="space-y-4">
+      <AccentPicker />
+      <TouchKeyboardSettings />
       <div class="flex items-center justify-between gap-4">
         <div class="min-w-0">
           <div class="text-sm text-white/80">Glas-Effekt</div>
@@ -332,12 +302,12 @@
         <button
           type="button"
           class="relative h-6 w-11 rounded-full transition-colors duration-200 {dashboardGlassBlurEnabled
-            ? 'bg-cyan-500/60'
+            ? 'dashbo-switch-on'
             : 'bg-white/20'} disabled:opacity-50"
           on:click={() => {
             if (!authed) return;
             dashboardGlassBlurEnabled = !dashboardGlassBlurEnabled;
-            void saveDashboardGlassBlurEnabled();
+
           }}
           disabled={!authed}
           aria-pressed={dashboardGlassBlurEnabled}
@@ -362,20 +332,12 @@
             step="5"
             bind:value={dashboardBgDimming}
             disabled={!authed}
-            class="flex-1 h-1.5 rounded-full appearance-none bg-white/20 accent-cyan-500 cursor-pointer disabled:opacity-50"
+            class="flex-1 h-1.5 rounded-full appearance-none bg-white/20 accent-[var(--dashbo-accent)] cursor-pointer disabled:opacity-50"
             aria-label="Hintergrund-Abdunklung"
           />
           <span class="text-xs text-white/60 w-10 text-right tabular-nums">{dashboardBgDimming} %</span>
         </div>
-        <div class="mt-1 flex items-center gap-2">
-          <button
-            class="h-7 px-2.5 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-            on:click={saveDashboardBgDimming}
-            disabled={!authed}
-          >
-            Speichern
-          </button>
-        </div>
+
       </div>
 
       <div>
@@ -385,8 +347,9 @@
             <button
               type="button"
               class="rounded-lg border px-3 py-2 text-left transition-colors {dashboardTextStyle === opt.id
-                ? 'border-white/30 bg-white/10'
+                ? 'dashbo-choice'
                 : 'border-white/10 bg-white/5 hover:bg-white/10'}"
+              aria-pressed={dashboardTextStyle === opt.id}
               on:click={() => (dashboardTextStyle = opt.id)}
               disabled={!authed}
             >
@@ -397,13 +360,7 @@
         </div>
 
         <div class="mt-2 flex items-center gap-2">
-          <button
-            class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-            on:click={saveDashboardTextStyle}
-            disabled={!authed}
-          >
-            Speichern
-          </button>
+
           <div class="text-xs text-white/40">Gilt für Kalender & Tagesliste.</div>
         </div>
       </div>
@@ -416,11 +373,9 @@
     kicker="hue"
     enabled={hueEnabled}
     widgetKey="hue"
-    saving={hueSaving}
-    error={hueError}
     on:toggle={() => {
       hueEnabled = !hueEnabled;
-      void saveHue();
+
     }}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
@@ -430,10 +385,15 @@
         2) Dann innerhalb von 30 Sekunden auf <span class="font-semibold text-white/85">Bridge verbinden</span> klicken
       </div>
 
+      {#if isDesktop()}
+        <label class="block text-xs text-white/70">Bridge-IP (leer für automatische Suche)
+          <input class="mt-1 block w-full rounded bg-white/10" bind:value={bridgeIp} placeholder="192.168.1.20" />
+        </label>
+      {/if}
       <div class="flex items-center gap-2">
         <button
           class="h-8 px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-xs font-medium text-emerald-100 disabled:opacity-50"
-          on:click={pairHue}
+          on:click={() => pairHue(isDesktop() ? bridgeIp.trim() || undefined : undefined)}
           disabled={!authed || huePairing}
         >
           {huePairing ? 'Verbinde…' : 'Bridge verbinden'}
@@ -441,6 +401,7 @@
 
         <button
           class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium"
+          hidden={isDesktop()}
           on:click={() => (hueSetupOpen = true)}
         >
           Setup-Anleitung
@@ -493,7 +454,7 @@
         on:click={() => (hueSetupOpen = false)}
       ></button>
 
-      <div class="relative z-[1001] w-full max-w-xl rounded-xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
+      <div class="relative z-[1001] w-full max-w-xl rounded-dialog border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
         <div class="flex items-start justify-between gap-3">
           <div>
             <div class="text-sm uppercase tracking-wide text-white/50">Philips Hue</div>
@@ -550,8 +511,6 @@
     kicker="weather"
     enabled={true}
     widgetKey="weather"
-    saving={weatherSaving}
-    error={weatherError}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
     <div class="space-y-3">
@@ -562,13 +521,7 @@
           bind:value={weatherLocation}
           disabled={!authed}
         />
-        <button
-          class="h-9 px-4 rounded-lg bg-white/20 hover:bg-white/25 text-sm font-medium disabled:opacity-50"
-          on:click={saveWeatherLocation}
-          disabled={!authed || weatherSaving}
-        >
-          Speichern
-        </button>
+
       </div>
 
       <label class="flex items-center gap-2 text-sm text-white/80">
@@ -579,18 +532,10 @@
           disabled={!authed}
         />
         Feiertage im Kalender anzeigen
-        <button
-          class="ml-auto h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-          on:click={saveHolidays}
-          disabled={!authed || holidaysSaving}
-        >
-          Speichern
-        </button>
+
       </label>
 
-      {#if holidaysError}
-        <div class="text-red-400 text-xs">{holidaysError}</div>
-      {/if}
+
     </div>
   </WidgetSettingsCard>
 
@@ -601,14 +546,15 @@
     kicker="todo"
     enabled={todoEnabled}
     widgetKey="todo"
-    saving={todoSaving}
-    error={todoError}
     on:toggle={() => {
       todoEnabled = !todoEnabled;
-      void saveTodo();
+
     }}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
+    {#if isDesktop()}
+      <DesktopTaskSettings bind:localLists={todoListNamesText} bind:defaultConnectionId={todoDefaultConnectionId} />
+    {:else}
     <div class="space-y-2">
       <div class="text-sm text-white/80">Outlook Liste(n)</div>
 
@@ -621,13 +567,7 @@
         ></textarea>
 
         <div class="flex items-center gap-2">
-          <button
-            class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-            on:click={saveTodoListNames}
-            disabled={!authed || todoListNamesSaving}
-          >
-            Speichern
-          </button>
+
 
           {#if settings?.todoListNames?.length}
             <div class="text-xs text-white/50">Aktuell: {settings.todoListNames.join(', ')}</div>
@@ -636,9 +576,7 @@
           {/if}
         </div>
 
-        {#if todoListNamesError}
-          <div class="text-red-400 text-xs">{todoListNamesError}</div>
-        {/if}
+
       </div>
 
       <div class="pt-2 space-y-2">
@@ -686,18 +624,8 @@
             {/if}
           </div>
 
-          <button
-            class="h-9 px-4 rounded-lg bg-white/20 hover:bg-white/25 text-sm font-medium disabled:opacity-50"
-            on:click={saveTodoDefaultConnection}
-            disabled={!authed || todoDefaultConnectionSaving}
-          >
-            Speichern
-          </button>
-        </div>
 
-        {#if todoDefaultConnectionError}
-          <div class="text-red-400 text-xs">{todoDefaultConnectionError}</div>
-        {/if}
+        </div>
 
         <div class="text-xs text-white/40">
           Wird genutzt, wenn beim Quick-ToDo kein Konto ausgewählt ist.
@@ -706,6 +634,7 @@
 
       <div class="text-xs text-white/40">Zeigt offene Aufgaben aus deiner Outlook To-Do Liste in der Sidebar.</div>
     </div>
+    {/if}
   </WidgetSettingsCard>
 
   <!-- News Widget -->
@@ -715,11 +644,9 @@
     kicker="news"
     enabled={newsEnabled}
     widgetKey="news"
-    saving={newsSaving}
-    error={newsError}
     on:toggle={() => {
       newsEnabled = !newsEnabled;
-      void saveNews();
+
     }}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
@@ -770,22 +697,12 @@
       </div>
 
       <div class="flex items-center gap-2">
-        <button
-          class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-          on:click={saveNewsFeeds}
-          disabled={!authed || newsFeedsSaving}
-        >
-          Speichern
-        </button>
+
 
         {#if settings?.newsFeeds?.length}
           <div class="text-xs text-white/50">Aktuell: {settings.newsFeeds.join(', ')}</div>
         {/if}
       </div>
-
-      {#if newsFeedsError}
-        <div class="text-red-400 text-xs">{newsFeedsError}</div>
-      {/if}
 
       <div class="pt-1">
         <div class="text-sm text-white/80">Links öffnen</div>
@@ -815,22 +732,14 @@
         </div>
 
         <div class="mt-2 flex items-center gap-2">
-          <button
-            class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-            on:click={saveNewsLinkTarget}
-            disabled={!authed || newsLinkTargetSaving}
-          >
-            Speichern
-          </button>
+
 
           {#if settings?.newsLinkTarget}
             <div class="text-xs text-white/50">Aktuell: {settings.newsLinkTarget === 'external' ? 'Neuer Tab' : 'Aktueller Tab'}</div>
           {/if}
         </div>
 
-        {#if newsLinkTargetError}
-          <div class="text-red-400 text-xs mt-1">{newsLinkTargetError}</div>
-        {/if}
+
       </div>
 
       <div class="text-xs text-white/40">Zeigt aktuelle Schlagzeilen aus den ausgewählten RSS-Feeds in der Sidebar.</div>
@@ -844,11 +753,9 @@
     kicker="scribble"
     enabled={scribbleEnabled}
     widgetKey="scribble"
-    saving={scribbleSaving}
-    error={scribbleError}
     on:toggle={() => {
       scribbleEnabled = !scribbleEnabled;
-      void saveScribble();
+
     }}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
@@ -871,18 +778,10 @@
             disabled={!authed}
           />
           <div class="text-xs text-white/40">Sekunden pro Notiz</div>
-          <button
-            class="ml-auto h-9 px-4 rounded-lg bg-white/20 hover:bg-white/25 text-sm font-medium disabled:opacity-50"
-            on:click={saveScribbleStandbySeconds}
-            disabled={!authed || scribbleStandbySecondsSaving}
-          >
-            Speichern
-          </button>
+
         </div>
 
-        {#if scribbleStandbySecondsError}
-          <div class="mt-2 text-red-400 text-xs">{scribbleStandbySecondsError}</div>
-        {/if}
+
       </div>
 
       <div class="pt-2">
@@ -894,14 +793,14 @@
           <button
             type="button"
             class="relative h-6 w-11 rounded-full transition-colors duration-200 {scribblePaperLook
-              ? 'bg-cyan-500/60'
+              ? 'dashbo-switch-on'
               : 'bg-white/20'} disabled:opacity-50"
             on:click={() => {
               if (!authed) return;
               scribblePaperLook = !scribblePaperLook;
-              void saveScribblePaperLook();
+
             }}
-            disabled={!authed || scribblePaperLookSaving}
+            disabled={!authed}
             aria-pressed={scribblePaperLook}
             aria-label="Papier-Look {scribblePaperLook ? 'deaktivieren' : 'aktivieren'}"
           >
@@ -912,13 +811,17 @@
             ></span>
           </button>
         </div>
-        {#if scribblePaperLookError}
-          <div class="mt-2 text-red-400 text-xs">{scribblePaperLookError}</div>
-        {/if}
+
       </div>
     </div>
   </WidgetSettingsCard>
 
+  {#if isDesktop()}
+    <WidgetSettingsCard title="Muso" icon="" kicker="Musik" enabled={desktopMusic} widgetKey="music"
+      on:toggle={() => { desktopMusic = !desktopMusic; }}>
+      <p class="text-sm text-white/70">Wiedergabe und Lautstärke auf diesem Gerät steuern.</p>
+    </WidgetSettingsCard>
+  {:else}
   <!-- Musik-Anzeige Widget -->
   <WidgetSettingsCard
     title="Musik-Anzeige"
@@ -926,10 +829,9 @@
     kicker="music"
     enabled={edgePlayerWidgetEnabled}
     widgetKey="music"
-    saving={edgeSaving}
     on:toggle={() => {
       edgePlayerWidgetEnabled = !edgePlayerWidgetEnabled;
-      void saveEdgePlayerWidgetEnabled();
+
     }}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
@@ -954,13 +856,7 @@
             placeholder="Edge Base URL (z.B. https://pi.local:8787)"
             bind:value={edgeBaseUrl}
           />
-          <button
-            class="h-9 px-4 rounded-lg bg-white/20 hover:bg-white/25 text-sm font-medium disabled:opacity-50"
-            on:click={saveEdgeConfig}
-            disabled={edgeSaving}
-          >
-            Speichern
-          </button>
+
         </div>
 
         <div class="grid md:grid-cols-3 gap-2">
@@ -995,7 +891,6 @@
               type="checkbox"
               class="rounded bg-white/10 border-0"
               bind:checked={edgeHeosEnabled}
-              on:change={saveEdgeHeosEnabled}
             />
             Aktiviert
           </label>
@@ -1007,7 +902,6 @@
               class="w-full h-9 px-3 rounded-lg bg-white/10 border-0 text-sm placeholder:text-white/40"
               placeholder="HEOS Speaker IPs (optional, z.B. 192.168.178.24,192.168.178.40)"
               bind:value={edgeHeosHosts}
-              on:change={saveEdgeConfig}
             />
             <div class="text-[11px] text-white/50">
               Tipp: Unter Windows/Docker ist SSDP oft blockiert. Mit IPs funktioniert die Speaker-Liste zuverlässig.
@@ -1158,7 +1052,7 @@
           <button
             type="button"
             class="relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 {$musicDebugEnabled
-              ? 'bg-cyan-500/60'
+              ? 'dashbo-switch-on'
               : 'bg-white/20'}"
             on:click={toggleMusicDebug}
             aria-pressed={$musicDebugEnabled}
@@ -1220,6 +1114,7 @@
       <div class="text-xs text-white/40">Diese Werte werden nur im Browser (localStorage) gespeichert.</div>
     </div>
   </WidgetSettingsCard>
+  {/if}
 
   <!-- Uhrzeit Widget -->
   <WidgetSettingsCard
@@ -1228,8 +1123,6 @@
     kicker="clock"
     enabled={true}
     widgetKey="clock"
-    saving={clockStyleSaving}
-    error={clockStyleError}
     showToggle={false}
     on:hover={(e) => (highlightWidget = e.detail.key)}
   >
@@ -1241,9 +1134,10 @@
           <button
             type="button"
             class="rounded-lg border px-3 py-2 text-left transition-colors {clockStyle === opt.id
-              ? 'border-white/30 bg-white/10'
+              ? 'dashbo-choice'
               : 'border-white/10 bg-white/5 hover:bg-white/10'}"
-            on:click={() => (clockStyle = opt.id)}
+            aria-pressed={clockStyle === opt.id}
+              on:click={() => (clockStyle = opt.id)}
             disabled={!authed}
           >
             <div class={`text-2xl leading-none ${clockStyleClasses(opt.id)} text-shadow`}>12:34</div>
@@ -1253,13 +1147,7 @@
       </div>
 
       <div class="flex items-center gap-2">
-        <button
-          class="h-8 px-3 rounded-lg bg-white/20 hover:bg-white/25 text-xs font-medium disabled:opacity-50"
-          on:click={saveClockStyle}
-          disabled={!authed || clockStyleSaving}
-        >
-          Speichern
-        </button>
+
 
         <div class="text-xs text-white/40">Bestimmt die Uhr im Dashboard und im Standby.</div>
       </div>

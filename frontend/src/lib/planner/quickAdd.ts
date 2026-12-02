@@ -1,3 +1,5 @@
+import { SUPER_PRODUCTIVITY_ID } from '$lib/taskSources';
+
 export type PlannerRecurrence = 'weekly' | 'monthly' | null;
 
 export type PlannerQuickAddFormState = {
@@ -29,7 +31,8 @@ export type PlannerTodoCreateInput = {
   listName?: string;
   title: string;
   description: null;
-  dueAt: string;
+  dueAt?: string;
+  startAt?: string;
 };
 
 export function toDateInputValue(d: Date): string {
@@ -51,14 +54,13 @@ export function parseDateInputValue(v: string): Date | null {
   return d;
 }
 
-export function parseQuarterHourTime(v: string): { h: number; m: number } | null {
+function parseTime(v: string): { h: number; m: number } | null {
   if (!v) return null;
   const m = /^([0-9]{2}):([0-9]{2})$/.exec(v);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
   if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) return null;
-  if (min % 15 !== 0) return null;
   return { h, m: min };
 }
 
@@ -101,7 +103,7 @@ export function createPlannerQuickAddDefaults(targetDate: Date, now: Date = new 
 }
 
 export function canSubmitPlannerQuickAdd(form: PlannerQuickAddFormState, creating: boolean, todoSaving: boolean): boolean {
-  return form.title.trim().length > 0 && (form.allDay || parseQuarterHourTime(form.startTime) !== null) && !creating && !todoSaving;
+  return form.title.trim().length > 0 && (form.allDay || parseTime(form.startTime) !== null) && !creating && !todoSaving;
 }
 
 export function buildPlannerEventCreateInput(
@@ -127,12 +129,12 @@ export function buildPlannerEventCreateInput(
     const endDate = selectedEndDate ?? selectedDate;
     endAt = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 23, 59, 59, 999);
   } else {
-    const startTime = parseQuarterHourTime(form.startTime);
+    const startTime = parseTime(form.startTime);
     if (!startTime) return { error: 'Startzeit fehlt.' };
 
     startAt = toLocalDateTime(selectedDate, startTime);
 
-    const endTime = parseQuarterHourTime(form.endTime);
+    const endTime = parseTime(form.endTime);
     if (endTime) {
       endAt = toLocalDateTime(selectedDate, endTime);
       if (endAt.getTime() <= startAt.getTime()) {
@@ -180,6 +182,6 @@ export function buildPlannerTodoCreateInputs(input: {
     ...(listName ? { listName } : {}),
     title,
     description: null,
-    dueAt
+    ...(connectionId === SUPER_PRODUCTIVITY_ID ? { startAt: dueAt } : { dueAt })
   }));
 }

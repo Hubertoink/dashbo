@@ -14,7 +14,7 @@
     on:click={(e) => e.currentTarget === e.target && (deletingFor = null)}
   >
     <div class="absolute inset-0 bg-black/70"></div>
-    <div class="relative bg-zinc-900 rounded-2xl p-6 w-full max-w-sm border border-white/10">
+    <div class="relative bg-zinc-900 rounded-dialog p-6 w-full max-w-sm border border-white/10">
       <div class="font-semibold text-lg mb-1">Benutzer löschen?</div>
       <div class="text-white/50 text-sm mb-4">{deletingFor.name} ({deletingFor.email})</div>
 

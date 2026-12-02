@@ -62,7 +62,7 @@
         <button
           type="button"
           class="relative h-6 w-11 rounded-full transition-colors duration-200 {enabled
-            ? 'bg-cyan-500/60'
+            ? 'dashbo-switch-on'
             : 'bg-white/20'}"
           on:click={handleToggle}
           disabled={saving}
