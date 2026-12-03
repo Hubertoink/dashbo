@@ -26,7 +26,6 @@
   }
   $: busy = phase === 'processing' || phase === 'acting';
   $: expanded = phase === 'listening' || busy;
-  $: floating = responding || expanded || phase === 'speaking';
   $: moving = phase === 'listening' || phase === 'speaking';
   $: label = phase === 'listening' ? 'Aufnahme beenden'
     : phase === 'processing' ? 'Spracherkennung abbrechen'
@@ -38,38 +37,10 @@
     if (event.isPrimary && event.button === 0) (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
   }
 
-  // The monthly calendar has its own stacking context on narrow layouts.
-  // Keep the animated field above it and anchored to the agenda's actual position.
-  function floatSurface(node: HTMLElement, floating: boolean) {
-    const anchor = node.parentElement!;
-    let lifted = false;
-    function place() {
-      const bounds = anchor.getBoundingClientRect();
-      node.style.setProperty('--field-right', window.innerWidth - bounds.right + 'px');
-      node.style.setProperty('--field-bottom', window.innerHeight - bounds.bottom + 'px');
-    }
-    function update(next: boolean) {
-      if (lifted === next) return;
-      lifted = next;
-      if (next) {
-        place();
-        document.body.append(node);
-        window.addEventListener('resize',place);
-      } else {
-        window.removeEventListener('resize',place);
-        anchor.append(node);
-      }
-    }
-    update(floating);
-    return {update, destroy() {
-      window.removeEventListener('resize',place);
-      if (lifted) node.remove();
-    }};
-  }
 </script>
 
 <div class="voice-anchor" data-voice-field>
-  <div class="surface voice-gradient" data-voice-field use:floatSurface={floating} class:floating class:expanded class:listening={phase === 'listening'} class:responding style:--answer-height={responseHeight + 'px'}>
+  <div class="surface" class:voice-gradient={phase !== 'ready' || responding} data-voice-field class:expanded class:listening={phase === 'listening'} class:responding style:--answer-height={responseHeight + 'px'}>
     {#if responding}
       <div class="response-scroll" bind:clientHeight={responseHeight}><slot /></div>
     {:else}
@@ -90,7 +61,7 @@
         {:else if busy}
           <span class="busy" aria-hidden="true"></span>
         {:else}
-          <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/></svg>
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/></svg>
         {/if}
         {#if busy}<span class="caption" aria-hidden="true">{phase === 'processing' ? 'Sprache wird erkannt …' : 'Auftrag wird ausgeführt …'}</span>{/if}
       </button>
@@ -99,24 +70,24 @@
 </div>
 
 <style>
-  .voice-anchor { display: block; position: relative; width: 56px; height: 56px; }
+  .voice-anchor { display: block; position: relative; width: 44px; height: 44px; }
   .surface {
     --record-width: min(180px,calc(100vw - 106px));
-    --record-shift: max(0px, calc(50vw - 88px - var(--record-width) / 2));
     --answer-width: min(27rem,calc(100vw - 28px));
-    position: absolute; right: 0; bottom: 0; isolation: isolate; box-sizing: border-box;
-    width: 56px; height: 56px; padding: 0; overflow: hidden; border-radius: 28px;
+    position: absolute; left: 50%; bottom: 0; transform:translateX(-50%); isolation: isolate; box-sizing: border-box;
+    width: 44px; height: 44px; padding: 0; overflow: hidden; border-radius: 28px;
     color: #fafafa; border: 1px solid rgb(245 245 245 / 27%);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%), 0 3px 12px rgb(12 12 12 / 20%);
     -webkit-tap-highlight-color: transparent;
     transition-property: transform, width, height, border-radius;
     transition-duration: 380ms; transition-timing-function: cubic-bezier(.22,.80,.24,1);
   }
-  .surface:hover { border-color: rgb(255 255 255 / 49%); }
-  .surface.floating { position: fixed; right: var(--field-right); bottom: var(--field-bottom); z-index: 210; pointer-events: auto; }
+  .surface:not(.voice-gradient) { color:#ffffffb8; background:rgb(18 19 21 / 30%); border-color:transparent; box-shadow:none; }
+  .surface:not(.voice-gradient):hover { color:white; background:rgb(18 19 21 / 55%); }
+  .surface.voice-gradient { animation: voice-appear .24s ease-out; }
+  @keyframes voice-appear { from { opacity:.65; } to { opacity:1; } }
   .surface.expanded {
     width: var(--record-width); height: clamp(72px,12dvh,82px); border-radius: 41px;
-    transform: translate(calc(-1 * var(--record-shift)), -6px);
   }
   .surface.listening { height:48px; }
   .listening .microphone { flex-direction:row; gap:10px; padding-inline:16px; }
@@ -124,7 +95,6 @@
   .pause-ring { flex:none; }
   .surface.responding {
     width: var(--answer-width); height: calc(var(--answer-height) + 2px); border-radius: 21px;
-    transform: translate(calc(88px + var(--answer-width) / 2 - 50vw),-6px);
     border-color: #ffffff47;
   }
   .response-scroll { box-sizing: border-box; width: calc(var(--answer-width) - 2px); max-height: min(65dvh,30rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -138,6 +108,5 @@
   .stop { flex:none; width:9px; height:9px; border-radius:2px; background:currentColor; }
   .busy { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #ffffff50; border-top-color: white; animation: voice-busy .85s linear infinite; }
   @keyframes voice-busy { to { transform: rotate(360deg); } }
-  @media (max-width: 720px) { .surface.responding { transform: translate(calc(88px + var(--answer-width) / 2 - 50vw),-64px); } }
-  @media (prefers-reduced-motion: reduce) { .surface { transition: none; } .busy { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .surface { transition: none; } .busy,.surface.voice-gradient { animation: none; } }
 </style>

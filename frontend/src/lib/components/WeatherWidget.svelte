@@ -14,6 +14,7 @@
 
   export let tone: 'light' | 'dark' = 'light';
   export let bannerStyle: WeatherBannerStyle;
+  export let minimal = false;
 
   let weather: WeatherDto | null = null;
 
@@ -35,6 +36,10 @@
   $: symbol = weather?.ok && weather.icon === '01n' ? Moon : symbols[image ?? 'keine-wetterdaten'];
 </script>
 
+{#if minimal}
+  <span class="reading">{weather?.ok && weather.temp != null ? Math.round(weather.temp)+'°' : '–°'}</span>
+  <span class="condition">{weather?.ok ? weather.description || weather.city : 'Wetter'}</span>
+{:else}
 {#if image}<WeatherBanner {bannerStyle} {image} dashboard />{/if}
 <div class="weather" class:dark={!image && tone === 'dark'} class:illustrated={!!image}>
   <span class="weather-symbol"><svelte:component this={symbol} size={29} strokeWidth={1.6}/></span>
@@ -45,7 +50,11 @@
     {#if weather?.ok && weather.stale}<small>Stand {new Date(weather.fetchedAt).toLocaleString('de-DE')}</small>{/if}
   </div>
 </div>
+{/if}
 <style>
+  .reading,.condition {display:block;font-weight:300;}
+  .reading {font-size:clamp(40px,4vw,60px);font-weight:200;letter-spacing:-.03em;line-height:.9;}
+  .condition {margin-top:8px;font-size:15px;color:#ffffffb3;}
   .weather {display:flex;align-items:center;gap:clamp(8px,1vw,17px);}
   .weather-symbol {display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:16px;background:var(--hub-hover,#ffffff1c);}
   strong {font-variant-numeric:tabular-nums;font-size:clamp(2rem,2.7vw,3rem);font-weight:550;letter-spacing:-.055em;line-height:1;}

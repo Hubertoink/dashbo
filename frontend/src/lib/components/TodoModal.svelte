@@ -5,6 +5,7 @@
   import { draftNotice, SUPER_PRODUCTIVITY_ID } from '$lib/taskSources';
 
   export let open: boolean;
+  export let minimal = false;
   export let tone: 'light' | 'dark' = 'light';
   export let onClose: () => void;
   export let onSaved: () => void;
@@ -134,10 +135,10 @@
 </script>
 
 {#if open}
-  <SideSheet title={mode === 'edit' ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'} icon="task" fitContent {tone} {onClose}
+  <SideSheet title={mode === 'edit' ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'} icon="task" fitContent {minimal} {tone} {onClose}
     formId="dashbo-task-form" primaryLabel={saving ? 'Speichern…' : mode === 'edit' ? 'Speichern' : 'Aufgabe erstellen'} busy={saving} disabled={!title.trim()}>
     <form id="dashbo-task-form" class="sheet-form" on:submit|preventDefault={submit}>
-      <label><span class="sheet-label">Titel</span><input class="sheet-field" data-sheet-focus required bind:value={title} placeholder="Was ist zu erledigen?" /></label>
+      <label><span class="sheet-label">Titel</span><input class="sheet-field" data-kb-context="task" data-sheet-focus required bind:value={title} placeholder="Was ist zu erledigen?" /></label>
       {#if mode === 'create' && connections.length > 1}
         <label><span class="sheet-label">Konto</span>
           <select class="sheet-field" value={selectedConnectionId} on:change={e => onChangeConnectionId(Number(e.currentTarget.value))}>
@@ -154,7 +155,7 @@
         <label><span class="sheet-label">Geplant für</span><input class="sheet-field" type="date" bind:value={dateStr}/></label>
         <label><span class="sheet-label">Fällig am</span><input class="sheet-field" type="date" bind:value={dueDateStr}/></label>
       </div>
-      <label><span class="sheet-label">Beschreibung</span><textarea rows="4" class="sheet-field" placeholder="Notizen zur Aufgabe" bind:value={description}></textarea></label>
+      <label><span class="sheet-label">Beschreibung</span><textarea rows="4" class="sheet-field" placeholder="Notizen zur Aufgabe" data-kb-context="note" bind:value={description}></textarea></label>
       {#if error}<p role="alert" class="text-sm text-rose-300">{error}</p>{/if}
     </form>
   </SideSheet>

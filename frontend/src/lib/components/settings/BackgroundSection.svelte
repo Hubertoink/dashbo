@@ -4,12 +4,16 @@
   import LivingFieldProperties from './LivingFieldProperties.svelte';
   import type { FieldAppearance } from '$lib/livingField/appearance';
   import { DEFAULT_BACKGROUND } from '$lib/planner/preferences';
+  import { animatedBackgrounds, selectedMotif, type BackgroundMotif } from '$lib/animatedBackgrounds';
+  import AnimatedBackground from '$lib/components/AnimatedBackground.svelte';
   import LivingField from '$lib/components/LivingField.svelte';
 
   export let authed: boolean;
   export let settings: SettingsDto | null;
 
   export let backgroundRotateEnabled: boolean;
+  export let backgroundAlpineCloudsEnabled: boolean;
+  export let backgroundAnimationMotif: BackgroundMotif;
   export let backgroundLivingFieldEnabled: boolean;
   export let livingFieldAppearance: FieldAppearance;
   let editingField = false;
@@ -42,7 +46,8 @@
   $: hasImages = images.length > 0;
   $: rotateSet = new Set(backgroundRotateImages ?? []);
   $: previewName = backgroundRotateEnabled ? (images.find(name => !rotateSet.size || rotateSet.has(name)) ?? images[0]) : selectedBackground ?? images[0];
-  $: previewUrl = previewName ? mediaUrl(previewName) : DEFAULT_BACKGROUND;
+  $: motif = selectedMotif(backgroundAnimationMotif);
+  $: previewUrl = backgroundAlpineCloudsEnabled ? motif.poster : previewName ? mediaUrl(previewName) : DEFAULT_BACKGROUND;
 </script>
 
 <!-- Hintergründe -->
@@ -71,6 +76,23 @@
     <p class="mt-2 text-xs text-white/65">Ein animiertes Feld, das auf die Sprachsteuerung reagiert.</p>
   {/if}
   {#if !isDesktop() || !backgroundLivingFieldEnabled || livingFieldAppearance.overlay}
+  <label class="flex items-center gap-2 text-sm my-3 cursor-pointer">
+    <input type="checkbox" class="rounded bg-white/10 border-0" bind:checked={backgroundAlpineCloudsEnabled}
+      disabled={!authed || !settings} />
+    Animierter Hintergrund
+  </label>
+  {#if backgroundAlpineCloudsEnabled}
+    <fieldset class="mode-picker" disabled={!authed || !settings}>
+      <legend class="sr-only">Animiertes Motiv</legend>
+      {#each animatedBackgrounds as choice}
+        <label class:chosen={choice.id === backgroundAnimationMotif}>
+          <input type="radio" name="animation-motif" bind:group={backgroundAnimationMotif} value={choice.id} />
+          {choice.label}
+        </label>
+      {/each}
+    </fieldset>
+    <div class="field-preview"><AnimatedBackground {motif} /></div>
+  {:else}
   <p class="text-xs text-white/50 mb-4">
     Lade Bilder hoch und wähle eines als Hintergrund aus. Du kannst auch den Zufallsmodus aktivieren.
   </p>
@@ -261,6 +283,7 @@
     <div class="text-xs text-white/50 py-4 text-center border border-dashed border-white/10 rounded-lg">
       Noch keine Hintergründe hochgeladen.
     </div>
+  {/if}
   {/if}
   {/if}
 </div>

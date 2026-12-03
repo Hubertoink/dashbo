@@ -84,6 +84,20 @@ const FIELDS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     ("background", "filename", "background", "background", "null"),
     (
+        "background/animation-motif",
+        "motif",
+        "background.animationMotif",
+        "backgroundAnimationMotif",
+        r#""alpenwolken""#,
+    ),
+    (
+        "background/alpine-clouds",
+        "enabled",
+        "background.alpineClouds",
+        "backgroundAlpineCloudsEnabled",
+        "false",
+    ),
+    (
         "background/living-field/appearance",
         "appearance",
         "background.livingFieldAppearance",
@@ -222,6 +236,7 @@ pub fn handle(
                     if [
                         "weatherLocation",
                         "background",
+                        "backgroundAnimationMotif",
                         "newsLinkTarget",
                         "clockStyle",
                     ]
@@ -351,6 +366,14 @@ pub fn handle(
                 }
                 if key == "background.livingField" && !v.is_boolean() {
                     return Err("Für Living Field muss ein Schaltzustand angegeben werden.".into());
+                }
+                if key == "background.alpineClouds" && !v.is_boolean() {
+                    return Err("Für Alpenwolken muss ein Schaltzustand angegeben werden.".into());
+                }
+                if key == "background.animationMotif"
+                    && !matches!(v.as_str(), Some("alpenwolken" | "morgennebel" | "bahnuebergang"))
+                {
+                    return Err("Unbekanntes Hintergrundmotiv.".into());
                 }
                 if storage(p, key).0 == "calendar_settings" && !p.admin {
                     return Err("Adminrechte erforderlich".into());

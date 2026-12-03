@@ -10,6 +10,7 @@
   import SettingsSaveDock from '$lib/components/settings/SettingsSaveDock.svelte';
   import { page } from '$app/stores';
   import { fade, fly } from 'svelte/transition';
+  import { selectedMotif, type BackgroundMotif } from '$lib/animatedBackgrounds';
   import {
     login,
     setToken,
@@ -57,6 +58,8 @@
     setClockStyle,
     uploadBackgroundWithProgress,
     setBackgroundRotateEnabled,
+    setBackgroundAlpineCloudsEnabled,
+    setBackgroundAnimationMotif,
     setBackgroundLivingFieldEnabled,
     setLivingFieldAppearance,
     setBackgroundRotateImages,
@@ -112,6 +115,7 @@
 
   import CalendarSection from '$lib/components/settings/CalendarSection.svelte';
   import DashboardSection from '$lib/components/settings/DashboardSection.svelte';
+  import '$lib/settingsMinimal.css';
   import UsersSection from '$lib/components/settings/UsersSection.svelte';
   import AccountSection from '$lib/components/settings/AccountSection.svelte';
   import FirstRunSection from '$lib/components/settings/FirstRunSection.svelte';
@@ -259,6 +263,8 @@
   let uploadError: string | null = null;
 
   let backgroundRotateEnabled = false;
+  let backgroundAlpineCloudsEnabled = false;
+  let backgroundAnimationMotif: BackgroundMotif = 'alpenwolken';
   let backgroundLivingFieldEnabled = false;
   let livingFieldAppearance = fieldAppearance();
   let installingUpdate = false;
@@ -605,6 +611,8 @@
       : 20);
     scribblePaperLook = draft.hydrate('scribblePaperLook', settings?.scribblePaperLook !== false);
     backgroundRotateEnabled = draft.hydrate('backgroundRotateEnabled', Boolean(settings?.backgroundRotateEnabled));
+    backgroundAlpineCloudsEnabled = draft.hydrate('backgroundAlpineCloudsEnabled', settings.backgroundAlpineCloudsEnabled === true);
+    backgroundAnimationMotif = draft.hydrate('backgroundAnimationMotif', selectedMotif(settings.backgroundAnimationMotif).id);
     if (isDesktop()) livingFieldAppearance = draft.hydrate('livingFieldAppearance', fieldAppearance(settings.backgroundLivingFieldAppearance));
     if (isDesktop()) backgroundLivingFieldEnabled = draft.hydrate('backgroundLivingFieldEnabled', settings.backgroundLivingFieldEnabled === true);
     backgroundRotateImages = draft.hydrate('backgroundRotateImages', Array.isArray((settings as any)?.backgroundRotateImages)
@@ -649,6 +657,8 @@
     draft.field('scribbleStandbySeconds', 'Notizwechsel', scribbleStandbySeconds, setScribbleStandbySeconds);
     draft.field('scribblePaperLook', 'Papieroptik', scribblePaperLook, setScribblePaperLook);
     draft.field('backgroundRotateEnabled', 'Hintergrundwechsel', backgroundRotateEnabled, setBackgroundRotateEnabled);
+    draft.field('backgroundAlpineCloudsEnabled', 'Animierter Hintergrund', backgroundAlpineCloudsEnabled, setBackgroundAlpineCloudsEnabled);
+    draft.field('backgroundAnimationMotif', 'Animiertes Motiv', backgroundAnimationMotif, setBackgroundAnimationMotif);
     if (isDesktop()) draft.field('livingFieldAppearance', 'Living Field', livingFieldAppearance, setLivingFieldAppearance);
     if (isDesktop()) draft.field('backgroundLivingFieldEnabled', 'Dashboard-Hintergrund', backgroundLivingFieldEnabled, setBackgroundLivingFieldEnabled);
     draft.field('backgroundRotateImages', 'Bilderauswahl', backgroundRotateImages, setBackgroundRotateImages);
@@ -1549,9 +1559,9 @@
   </div>
 {/if}
 
-<div class="settings-shell min-h-screen bg-zinc-950 text-white">
+<div class="settings-shell settings-minimal min-h-screen bg-zinc-950 text-white">
   <SettingsSaveDock onSaved={refreshSettings} />
-  <header inert={installingUpdate} class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/95 backdrop-blur-md">
+  <header inert={installingUpdate} class="sticky top-0 z-30">
     <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
       <a class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10" href={returnUrl} data-sveltekit-preload-data="off" aria-label="Zurück" title="Zurück">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
@@ -1772,6 +1782,8 @@
       {dissolveHeosGroupByPid}
       {getHeosGroupLeaderPid}
       bind:backgroundRotateEnabled
+      bind:backgroundAlpineCloudsEnabled
+      bind:backgroundAnimationMotif
       bind:backgroundLivingFieldEnabled
       bind:livingFieldAppearance
       bind:backgroundRotateImages

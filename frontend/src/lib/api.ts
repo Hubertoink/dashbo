@@ -1,4 +1,5 @@
 import { isDesktop, desktopRequest, uploadDesktopBackground } from './desktop';
+import type { BackgroundMotif } from './animatedBackgrounds';
 import type { FieldAppearance } from './livingField/appearance';
 import type { ClockStyle } from './clockStyle';
 import { edgeFetchJson, getEdgeBaseUrlFromStorage, getEdgeTokenFromStorage } from './edge';
@@ -722,6 +723,8 @@ export type SettingsDto = {
   recurringSuggestionsBirthdays?: boolean;
   recurringSuggestionsDismissed?: string[];
   backgroundRotateEnabled?: boolean;
+  backgroundAlpineCloudsEnabled?: boolean;
+  backgroundAnimationMotif?: BackgroundMotif;
   backgroundLivingFieldEnabled?: boolean;
   backgroundLivingFieldAppearance?: FieldAppearance | null;
   backgroundRotateImages?: string[];
@@ -794,6 +797,14 @@ export async function uploadBackground(file: File): Promise<{ filename: string; 
 
 export async function setBackgroundRotateEnabled(enabled: boolean): Promise<{ ok: true }> {
   return api<{ ok: true }>('/settings/background/rotate', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setBackgroundAlpineCloudsEnabled(enabled: boolean): Promise<{ ok: true }> {
+  return api<{ ok: true }>('/settings/background/alpine-clouds', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setBackgroundAnimationMotif(motif: BackgroundMotif): Promise<{ ok: true }> {
+  return api<{ ok: true }>('/settings/background/animation-motif', { method: 'POST', body: JSON.stringify({ motif }) });
 }
 
 export async function setBackgroundLivingFieldEnabled(enabled: boolean): Promise<{ ok: true }> {

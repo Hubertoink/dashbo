@@ -851,7 +851,7 @@
 </div>
 
 <style>
-  .voice-status { position: fixed; left: 50%; bottom: max(24px,env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(440px, 72vw); z-index: 210; pointer-events: none; }
+  .voice-status { position: fixed; left: 50%; bottom: calc(max(12px,env(safe-area-inset-bottom)) + 88px); transform: translateX(-50%); width: max-content; max-width: min(440px, 88vw); z-index: 210; pointer-events: none; }
   .voice-status p { margin: 0; padding: 10px 16px; border: 1px solid #ffffff36; border-radius: 12px; color: #f5f5f5; box-shadow: 0 5px 20px #0005; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
   .voice-status p[data-voice-toast=error] { border-color: #efb4b17a; }
   .voice-status small { display: block; margin-top: 3px; color: #dec9c9; }

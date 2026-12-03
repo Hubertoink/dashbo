@@ -1,17 +1,14 @@
 <script lang="ts">
-  import { isDesktop } from '$lib/desktop';
+  import { desktopRequest, isDesktop } from '$lib/desktop';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { fade, fly } from 'svelte/transition';
   import Clock from '$lib/components/Clock.svelte';
   import WeatherWidget from '$lib/components/WeatherWidget.svelte';
-  import DashboardWidgetDeck from '$lib/components/DashboardWidgetDeck.svelte';
   import TodoWidget from '$lib/components/TodoWidget.svelte';
-  import ZeitNewsWidget from '$lib/components/ZeitNewsWidget.svelte';
   import ForecastWidget from '$lib/components/ForecastWidget.svelte';
   import { getWeatherBannerStyle, type WeatherBannerStyle } from '$lib/weatherBanner';
   import DesktopMusicWidget from '$lib/components/DesktopMusicWidget.svelte';
-  import MusicWidget from '$lib/components/MusicWidget.svelte';
   import LivingFieldProperties from '$lib/components/settings/LivingFieldProperties.svelte';
   import { fieldAppearance, fieldTextTone, type FieldAppearance } from '$lib/livingField/appearance';
   import { setLivingFieldAppearance } from '$lib/api';
@@ -19,20 +16,10 @@
   import type { PageData } from './$types';
   import { toDateInputValue } from '$lib/planner/quickAdd';
   import DashboardBackground from '$lib/components/DashboardBackground.svelte';
-  import ScribbleWidget from '$lib/components/ScribbleWidget.svelte';
   import ScribbleContent from '$lib/components/ScribbleContent.svelte';
-  import CalendarMonth, { type DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
-  import House from '@lucide/svelte/icons/house';
-  import Settings from '@lucide/svelte/icons/settings';
-  import Lightbulb from '@lucide/svelte/icons/lightbulb';
-  import CalendarClock from '@lucide/svelte/icons/calendar-clock';
-  import ListStart from '@lucide/svelte/icons/list-start';
-  import StickyNote from '@lucide/svelte/icons/sticky-note';
-  import Smartphone from '@lucide/svelte/icons/smartphone';
-  import SideSheet from '$lib/components/SideSheet.svelte';
   import WeekPlanner from '$lib/components/WeekPlanner.svelte';
   import ReadOnlyEventSheet from '$lib/components/ReadOnlyEventSheet.svelte';
-  import EventsPanel from '$lib/components/EventsPanel.svelte';
+  import MinimalWeek from '$lib/components/MinimalWeek.svelte';
   import VoiceAssistant from '$lib/components/VoiceAssistant.svelte';
   import AddEventModal from '$lib/components/AddEventModal.svelte';
   import HueControlModal from '$lib/components/HueControlModal.svelte';
@@ -52,26 +39,19 @@
     type HueRoomDto,
     type NewsItemDto,
     type ScribbleDto,
-    type PersonDto,
     type TagColorKey,
     getStoredToken,
     fetchOutlookStatus,
-    dismissRecurringSuggestion
   } from '$lib/api';
-  import { daysForMonthGrid } from '$lib/date';
-  import { generateRecurringPatternSuggestions } from '$lib/planner/recurringPatterns';
   import { getEdgePlayerWidgetEnabledFromStorage } from '$lib/edge';
-  import { getDashboardGlassBlurEnabledFromStorage, getDashboardTextStyleFromStorage, getDashboardBgDimmingFromStorage, DASHBOARD_BG_DIMMING_DEFAULT } from '$lib/dashboard';
+  import { getDashboardBgDimmingFromStorage, DASHBOARD_BG_DIMMING_DEFAULT } from '$lib/dashboard';
   import { heosPlaybackStatus } from '$lib/stores/heosPlayback';
-  import { spotifyPlaybackStatus } from '$lib/stores/spotifyPlayback';
-  import { clockStyleClasses, normalizeClockStyle, type ClockStyle } from '$lib/clockStyle';
+  import { normalizeClockStyle, type ClockStyle } from '$lib/clockStyle';
   import { getLoginRedirectPath, resolveStoredUser } from '$lib/auth';
 
   export let data: PageData;
   let now = new Date();
   let selectedDate = new Date();
-  let notesOpen = false;
-  let monthAnchor = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
   let events: EventDto[] = [];
   $: backgroundUrl = data.settings ? pickPlannerBackground(data.settings, data.fallback) : data.fallback;
   let displayedPhoto = '';
@@ -80,7 +60,6 @@
   $: photoRotation = data.settings ? rotatingPhotos(data.settings) : [];
   let editField = false;
   let photoTone: 'light'|'dark' = 'light';
-  let viewMode: 'month' | 'week' = 'month';
   let tone: 'light' | 'dark' = 'light';
 
   let clockStyle: ClockStyle = 'modern';
@@ -88,25 +67,10 @@
   let upcomingMode = false;
   let standbyMode = false;
   let voiceProfileId = '';
-  let voiceAnchor: HTMLElement | null = null;
-  let agenda: EventsPanel;
+  let voiceConfigured = false;
   let voiceActive = false;
 
-  // Keep the listener and current turn alive across both dashboard layouts.
-  function placeVoice(node: HTMLElement, anchor: HTMLElement | null) {
-    const standbyAnchor = node.parentElement!;
-    const update = (target: HTMLElement | null) => (target ?? standbyAnchor).append(node);
-    update(anchor);
-    return {update, destroy: () => node.remove()};
-  }
-  function voiceActivity() {
-    if (!standbyMode && !upcomingMode) agenda?.activatePanel();
-    scheduleStandby();
-  }
-
   let musicWidgetEnabled = false;
-  let dashboardGlassBlurEnabled = false;
-  let dashboardTextStyle: ClockStyle = 'modern';
   let dashboardBgDimming = DASHBOARD_BG_DIMMING_DEFAULT;
   let weatherBannerStyle: WeatherBannerStyle = getWeatherBannerStyle();
 
@@ -142,23 +106,6 @@
   let recurringSuggestionsBiweekly = true;
   let recurringSuggestionsMonthly = true;
   let recurringSuggestionsBirthdays = true;
-
-  let dashboardSuggestions: DashboardSuggestionDto[] = [];
-  let dashboardSuggestionsLoaded = false;
-  let dismissedSuggestionKeys = new Set<string>();
-
-  async function dismissDashboardSuggestion(s: DashboardSuggestionDto) {
-    const key = String(s?.suggestionKey || '').trim();
-    if (!key) return;
-    // optimistic update
-    dismissedSuggestionKeys = new Set([key, ...Array.from(dismissedSuggestionKeys)]);
-    dashboardSuggestions = dashboardSuggestions.filter((x) => x.suggestionKey !== key);
-    try {
-      await dismissRecurringSuggestion(key);
-    } catch {
-      // keep optimistic; user may see suggestion again after reload if backend failed
-    }
-  }
 
   async function loadStandbyScribbles() {
     try {
@@ -205,15 +152,6 @@
     }, 30_000);
   }
 
-
-  // Count active widgets in sidebar to enable compact mode when > 3
-  $: musicWidgetVisible = musicWidgetEnabled && (isDesktop() || Boolean($heosPlaybackStatus?.isActive) || Boolean($spotifyPlaybackStatus?.enabled && $spotifyPlaybackStatus?.active));
-  $: activeWidgetCount = [
-    todoEnabled,
-    newsEnabled,
-    musicWidgetVisible
-  ].filter(Boolean).length;
-  $: compactWidgets = activeWidgetCount >= 3;
 
   let standbyNewsItems: NewsItemDto[] = [];
   let standbyNewsIndex = 0;
@@ -331,9 +269,8 @@
       const data = await fetchHueLights();
       if (Array.isArray(data?.lights)) hueLights = data.lights;
     } catch (err: any) {
-      hueError = err?.message || 'Lampe konnte nicht aktualisiert werden.';
-      // Revert on failure
       await loadHueLights();
+      hueError = err?.message || 'Lampe konnte nicht aktualisiert werden.';
     }
   }
 
@@ -353,27 +290,30 @@
       if (Array.isArray(roomsData?.rooms)) hueRooms = roomsData.rooms;
       if (Array.isArray(lightsData?.lights)) hueLights = lightsData.lights;
     } catch (err: any) {
-      hueError = err?.message || 'Zimmer konnte nicht aktualisiert werden.';
       await loadHueLights();
+      hueError = err?.message || 'Zimmer konnte nicht aktualisiert werden.';
     }
+  }
+
+  async function turnAllLightsOff() {
+    const active = hueLights.filter(light=>light.on);
+    const results = await Promise.allSettled(active.map(light=>setHueLightState(light.id,{on:false})));
+    await loadHueLights();
+    const failed = active.filter((_,index)=>results[index].status==='rejected');
+    if (failed.length) hueError = 'Ausschalten fehlgeschlagen: '+failed.map(light=>light.name).join(', ');
   }
 
   function loadLocalWidgetToggles() {
     try {
       musicWidgetEnabled = isDesktop() ? localStorage.getItem('dashbo_muso_enabled') !== '0' : getEdgePlayerWidgetEnabledFromStorage();
-      dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
-      dashboardTextStyle = getDashboardTextStyleFromStorage();
       dashboardBgDimming = getDashboardBgDimmingFromStorage();
       weatherBannerStyle = getWeatherBannerStyle();
     } catch {
       musicWidgetEnabled = false;
-      dashboardGlassBlurEnabled = false;
-      dashboardTextStyle = 'modern';
       dashboardBgDimming = DASHBOARD_BG_DIMMING_DEFAULT;
     }
   }
 
-  $: dashboardTextClasses = clockStyleClasses(dashboardTextStyle);
 
   function startNewsRefresh(enabled: boolean) {
     if (standbyNewsRefreshInterval) {
@@ -406,19 +346,6 @@
   let recurringEditChoiceOpen = false;
   let recurringEditChoiceEvent: EventDto | null = null;
   let plannerOpen = false;
-  let addEventPrefill: {
-    title?: string;
-    description?: string | null;
-    location?: string | null;
-    allDay?: boolean;
-    startTime?: string;
-    endTime?: string;
-    webCalendarId?: number;
-    tagId?: number | null;
-    personIds?: number[];
-  } | null = null;
-  let addEventPrefillKey: string | null = null;
-
   $: dimming = dashboardBgDimming / 100;
   $: overlayLeft = tone === 'dark' ? 0.10 + dimming * 0.25 : 0.12 + dimming * 0.28;
   $: overlayRight = tone === 'dark' ? 0.15 + dimming * 0.35 : 0.18 + dimming * 0.35;
@@ -429,32 +356,6 @@
   $: bgFilter = tone === 'dark' ? 'brightness(1.03) contrast(0.96)' : 'brightness(0.97) contrast(1.02)';
 
   function openAddEventModal() {
-    addEventPrefill = null;
-    addEventPrefillKey = null;
-    eventToEdit = null;
-    editScope = 'series';
-    editOccurrenceStartAt = null;
-    showAddEventModal = true;
-  }
-
-  function openAddEventModalFromSuggestion(s: import('$lib/components/CalendarMonth.svelte').DashboardSuggestionDto) {
-    const d = new Date(s.date);
-    // keep UI in sync with clicked day
-    onSelect(d);
-
-    const ps = (s.persons && s.persons.length > 0 ? s.persons : s.person ? [s.person] : []) as PersonDto[];
-    addEventPrefill = {
-      title: s.title,
-      description: s.description ?? null,
-      location: s.location ?? null,
-      allDay: Boolean(s.allDay),
-      startTime: s.startTime,
-      endTime: s.endTime,
-      webCalendarId: s.webCalendarId,
-      tagId: s.tag?.id ?? null,
-      personIds: ps.map((p) => p.id)
-    };
-    addEventPrefillKey = s.suggestionKey;
     eventToEdit = null;
     editScope = 'series';
     editOccurrenceStartAt = null;
@@ -485,8 +386,6 @@
 
     // keep UI in sync with the clicked occurrence day
     onSelect(new Date(e.startAt));
-    addEventPrefill = null;
-    addEventPrefillKey = null;
     editScope = 'series';
     editOccurrenceStartAt = null;
     eventToEdit = e;
@@ -506,8 +405,6 @@
 
     // keep UI in sync with the clicked occurrence day
     onSelect(new Date(e.startAt));
-    addEventPrefill = null;
-    addEventPrefillKey = null;
     editScope = scope;
     editOccurrenceStartAt = scope === 'occurrence' ? e.startAt : null;
     eventToEdit = e;
@@ -517,37 +414,8 @@
   function closeAddEventModal() {
     showAddEventModal = false;
     eventToEdit = null;
-    addEventPrefill = null;
-    addEventPrefillKey = null;
     editScope = 'series';
     editOccurrenceStartAt = null;
-  }
-
-  async function handleAddEventModalCreated() {
-    const acceptedSuggestionKey = addEventPrefillKey;
-    if (acceptedSuggestionKey) {
-      dismissedSuggestionKeys = new Set([acceptedSuggestionKey, ...Array.from(dismissedSuggestionKeys)]);
-      dashboardSuggestions = dashboardSuggestions.filter((suggestion) => suggestion.suggestionKey !== acceptedSuggestionKey);
-      void dismissRecurringSuggestion(acceptedSuggestionKey);
-    }
-
-    await loadEvents();
-    await loadDashboardSuggestions();
-  }
-
-  function setViewMode(next: 'month' | 'week') {
-    if (viewMode === next) return;
-    viewMode = next;
-    void loadEvents();
-  }
-
-  function toggleUpcomingMode() {
-    upcomingMode = !upcomingMode;
-    void loadEvents();
-  }
-
-  function enterStandby() {
-    transitionToStandby();
   }
 
   function exitStandby() {
@@ -814,12 +682,8 @@
       end.setDate(end.getDate() + 90);
       return [start,endOfDay(end)] as const;
     }
-    if (viewMode === 'week') {
-      const start = mondayStart(selectedDate);
-      return [start,endOfDay(new Date(start.getFullYear(),start.getMonth(),start.getDate()+6))] as const;
-    }
-    const grid = daysForMonthGrid(monthAnchor);
-    return [grid[0]!,endOfDay(grid[grid.length-1]!)] as const;
+    const start = mondayStart(selectedDate);
+    return [start, endOfDay(new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6))] as const;
   }
 
   async function loadEvents(opts?: { includeHolidays?: boolean }) {
@@ -843,174 +707,14 @@
     await Promise.all([eventLoad,holidayLoad]);
   }
 
-  // Dashboard suggestions: compute patterns for current month view
-  async function loadDashboardSuggestions() {
-    if (!recurringSuggestionsEnabled) {
-      dashboardSuggestions = [];
-      return;
-    }
-
-    try {
-      // Get grid range for current month
-      const gridDays = daysForMonthGrid(monthAnchor);
-      const gridStart = gridDays[0] ?? new Date(monthAnchor.getFullYear(), monthAnchor.getMonth(), 1);
-      const gridEnd = gridDays[gridDays.length - 1] ?? new Date(monthAnchor.getFullYear(), monthAnchor.getMonth() + 1, 0);
-
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-
-      // Lookback for patterns (12 weeks) – but include the whole visible grid range,
-      // otherwise patterns inside the current month won't be detected (e.g. Jan 7/14/21 -> Jan 28).
-      const lookbackFrom = new Date(gridStart);
-      lookbackFrom.setDate(lookbackFrom.getDate() - 12 * 7);
-      lookbackFrom.setHours(0, 0, 0, 0);
-
-      const historyTo = new Date(gridEnd);
-      historyTo.setHours(23, 59, 59, 999);
-
-      // Fetch a single consolidated range for pattern analysis + "already exists" checks.
-      const allEventsForAnalysis = await fetchEvents(lookbackFrom, historyTo);
-
-      // Build pattern suggestions for dashboard
-      const suggestions: DashboardSuggestionDto[] = [];
-      const addedKeys = new Set<string>();
-
-      const normalizeTitle = (t: string) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
-      const dateKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-      const isBirthdayEvent = (e: EventDto) => /\b(geburtstag|birthday)\b/i.test(normalizeTitle(e.title) + ' ' + normalizeTitle(e.tag?.name ?? ''));
-      const patternSuggestions = generateRecurringPatternSuggestions({
-        sourceEvents: allEventsForAnalysis,
-        targetDays: gridDays,
-        existingEvents: allEventsForAnalysis,
-        dismissedKeys: dismissedSuggestionKeys,
-        minDate: todayStart,
-        enabled: {
-          weekly: recurringSuggestionsWeekly,
-          biweekly: recurringSuggestionsBiweekly,
-          monthly: recurringSuggestionsMonthly
-        },
-        signatureMode: 'dated',
-        existingMatchMode: 'matching'
-      });
-
-      for (const suggestion of patternSuggestions) {
-        addedKeys.add(suggestion.suggestionKey);
-        suggestions.push({
-          suggestionKey: suggestion.suggestionKey,
-          title: suggestion.sample.title,
-          description: suggestion.sample.description ?? null,
-          location: suggestion.sample.location ?? null,
-          date: new Date(suggestion.targetDay),
-          allDay: false,
-          startTime: suggestion.startTime,
-          endTime: suggestion.endTime ?? undefined,
-          webCalendarId: suggestion.sample.webCalendarId,
-          tag: suggestion.sample.tag,
-          person: suggestion.sample.person,
-          persons: suggestion.sample.persons,
-        });
-      }
-
-      // Birthday suggestions (yearly)
-      if (recurringSuggestionsBirthdays) {
-        const birthdayLookbackFrom = new Date(gridStart);
-        birthdayLookbackFrom.setDate(birthdayLookbackFrom.getDate() - 370);
-        birthdayLookbackFrom.setHours(0, 0, 0, 0);
-        const birthdayHistory = await fetchEvents(birthdayLookbackFrom, historyTo);
-
-        const birthdayCandidates = (birthdayHistory ?? []).filter((e) => {
-          if (e.source === 'outlook') return false;
-          if (e.recurrence) return false;
-          if (!e.title) return false;
-          return isBirthdayEvent(e);
-        });
-
-        for (const e of birthdayCandidates) {
-          const eventStart = new Date(e.startAt);
-          if (Number.isNaN(eventStart.getTime())) continue;
-
-          const srcMonth = eventStart.getMonth();
-          const srcDay = eventStart.getDate();
-          const titleNorm = normalizeTitle(e.title);
-
-          for (const day of gridDays) {
-            const dayStart = new Date(day);
-            dayStart.setHours(0, 0, 0, 0);
-            if (dayStart < todayStart) continue;
-            const year = day.getFullYear();
-            const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-            const effDay = srcMonth === 1 && srcDay === 29 && !isLeap ? 28 : srcDay;
-
-            if (day.getMonth() !== srcMonth || day.getDate() !== effDay) continue;
-
-            const dayDateKey = dateKey(day);
-            const suggKey = `birthday|${dayDateKey}|${titleNorm}`;
-            if (addedKeys.has(suggKey)) continue;
-            if (dismissedSuggestionKeys.has(suggKey)) continue;
-
-            // Check if event already exists
-            const hasExisting = (allEventsForAnalysis ?? []).some((ev) => {
-              const evStart = new Date(ev.startAt);
-              return dateKey(evStart) === dayDateKey && normalizeTitle(ev.title) === titleNorm;
-            });
-            if (hasExisting) continue;
-
-            addedKeys.add(suggKey);
-            suggestions.push({
-              suggestionKey: suggKey,
-              title: e.title,
-              description: e.description ?? null,
-              location: e.location ?? null,
-              date: new Date(day),
-              allDay: true,
-              webCalendarId: e.webCalendarId,
-              tag: e.tag,
-              person: e.person,
-              persons: e.persons,
-            });
-          }
-        }
-      }
-
-      dashboardSuggestions = suggestions.sort((left, right) => left.date.getTime() - right.date.getTime());
-      dashboardSuggestionsLoaded = true;
-    } catch {
-      dashboardSuggestions = [];
-    }
-  }
-
-  function handleMonthChange(delta: number) {
-    const nextAnchor = new Date(monthAnchor.getFullYear(), monthAnchor.getMonth() + delta, 1);
-    const lastDayOfNextMonth = new Date(nextAnchor.getFullYear(), nextAnchor.getMonth() + 1, 0).getDate();
-    const clampedDay = Math.min(selectedDate.getDate(), lastDayOfNextMonth);
-    const nextSelected = new Date(nextAnchor.getFullYear(), nextAnchor.getMonth(), clampedDay);
-
-    selectedDate = nextSelected;
-    monthAnchor = nextAnchor;
-    void loadEvents();
-    void loadDashboardSuggestions();
-  }
-
-  function onSelect(d: Date) {
-    const newAnchor = new Date(d.getFullYear(), d.getMonth(), 1);
-    const anchorChanged = newAnchor.getTime() !== monthAnchor.getTime();
-    selectedDate = d;
-    if (anchorChanged) monthAnchor = newAnchor;
-    if (!upcomingMode && (viewMode === 'week' || anchorChanged)) {
-      void loadEvents();
-      void loadDashboardSuggestions();
-    }
+  function onSelect(date: Date) {
+    selectedDate = date;
+    if (!upcomingMode) void loadEvents();
   }
 
   function jumpToToday() {
     const today = new Date();
-    const nextAnchor = new Date(today.getFullYear(), today.getMonth(), 1);
-    const nextSelected = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-    selectedDate = nextSelected;
-    monthAnchor = nextAnchor;
-    void loadEvents();
-    void loadDashboardSuggestions();
+    onSelect(new Date(today.getFullYear(), today.getMonth(), today.getDate()));
   }
 
   onMount(() => {
@@ -1043,6 +747,11 @@
       }
       if (session !== getStoredToken()) return;
       voiceProfileId = String(me.id);
+      if (isDesktop()) {
+        void desktopRequest<{configured: boolean}>('/desktop/voice/config')
+          .then(config => { voiceConfigured = session === getStoredToken() && config.configured; })
+          .catch(() => { voiceConfigured = false; });
+      }
 
       loadLocalWidgetToggles();
 
@@ -1070,11 +779,6 @@
         recurringSuggestionsBiweekly = (s as any)?.recurringSuggestionsBiweekly !== false;
         recurringSuggestionsMonthly = (s as any)?.recurringSuggestionsMonthly !== false;
         recurringSuggestionsBirthdays = (s as any)?.recurringSuggestionsBirthdays !== false;
-
-        // Load dismissed keys first, then suggestions
-        const dismissed = Array.isArray(s.recurringSuggestionsDismissed) ? s.recurringSuggestionsDismissed : [];
-        dismissedSuggestionKeys = new Set(dismissed.slice(0, 1000).map(key => String(key || '').trim()).filter(Boolean));
-        void loadDashboardSuggestions();
 
         try {
           const st = await fetchOutlookStatus();
@@ -1170,57 +874,19 @@
     ></div>
   {/if}
 
-  <div data-field-surface class:hub={!upcomingMode && !standbyMode} class:hub-blur={dashboardGlassBlurEnabled} class={`relative z-10 flex h-screen overflow-hidden items-stretch ${tone === 'dark' ? 'dashboard-tone-dark text-zinc-900' : 'dashboard-tone-light text-white'}`}>
-    <!-- Left: weather + ToDo + clock -->
-    {#if !upcomingMode}
-      <header class="hub-header" data-field-surface>
-        <div class="brand"><House size={21} strokeWidth={2.2}/> Dashbohub</div>
-        <nav aria-label="Dashboard-Werkzeuge">
-          <button type="button" aria-label="Nächste Termine" title="Nächste Termine" on:click={toggleUpcomingMode}><ListStart size={21}/></button>
-          <button type="button" aria-label="Wochenplaner" title="Wochenplaner" on:click={openPlanner}><CalendarClock size={21}/></button>
-          {#if scribbleEnabled}<button type="button" aria-label="Notizen" title="Notizen" on:click={() => notesOpen = true}><StickyNote size={20}/></button>{/if}
-          <a class="mobile-planner" href="/planner" aria-label="Mobile Ansicht" title="Mobile Ansicht"><Smartphone size={20}/></a>
-          {#if hueEnabled}<button type="button" aria-label="Philips Hue öffnen" title="Philips Hue" on:click={openHueModal}><Lightbulb size={21}/></button>{/if}
-          <a class="settings-link" href="/settings" aria-label="Einstellungen" title="Einstellungen"><Settings size={21}/></a>
-        </nav>
-      </header>
-      <aside data-field-surface class="hub-sidebar" aria-label="Dashboard-Widgets">
-        <div class="hub-weather hub-panel">
-          <WeatherWidget {tone} bannerStyle={weatherBannerStyle} />
-          {#if musicWidgetEnabled && !isDesktop()}<MusicWidget {tone} variant="launcher" />{/if}
-        </div>
-
-        <DashboardWidgetDeck available={{todo:todoEnabled, news:newsEnabled, scribble:false}} let:expanded let:content let:toggle>
-          {#if todoEnabled}
-            <div data-dashboard-widget="todo" class:full={expanded === 'todo'} class:showing={content === 'todo'} inert={expanded !== null && expanded !== 'todo'}>
-              <div class="widget-surface text-white">
-                <TodoWidget variant="plain" compact={compactWidgets} expanded={expanded === 'todo'} detailed={content === 'todo'} onToggleExpand={() => toggle('todo')} />
-              </div>
-            </div>
-          {/if}
-          {#if musicWidgetVisible}
-            <div data-dashboard-widget="music" inert={expanded !== null}>
-              <div class="widget-surface pt-2 pb-4 text-white">
-                {#if isDesktop()}<DesktopMusicWidget />{:else}<MusicWidget {tone} />{/if}
-              </div>
-            </div>
-          {/if}
-          {#if newsEnabled}
-            <div data-dashboard-widget="news" class:full={expanded === 'news'} class:showing={content === 'news'} inert={expanded !== null && expanded !== 'news'}>
-              <div class="widget-surface text-white">
-                <ZeitNewsWidget variant="plain" compact={compactWidgets} expanded={expanded === 'news'} {tone} linkTarget={newsLinkTarget} onToggleExpand={() => toggle('news')} />
-              </div>
-            </div>
-          {/if}
-        </DashboardWidgetDeck>
-
-        <div data-sidebar-clock><Clock {tone} style={clockStyle} showDate /></div>
-      </aside>
-    {/if}
-
-    <!-- Right: calendar + events OR standby -->
-    <div class="workspace relative flex-1 min-w-0 overflow-hidden">
-      {#if standbyMode || upcomingMode}
+  {#if !upcomingMode && !standbyMode}
+    <div class="relative z-10 h-full">
+      <MinimalWeek {now} {selectedDate} {events} {holidays} {dotBg} {todoEnabled} {hueEnabled}
+        musicEnabled={musicWidgetEnabled} {onSelect}
+        onToday={jumpToToday} onCreate={openAddEventModal} onEdit={openEditEventModal} onHue={openHueModal} onPlanner={openPlanner}>
+        <WeatherWidget slot="weather" minimal bannerStyle={weatherBannerStyle}/>
+        <ForecastWidget slot="forecast" bannerStyle={weatherBannerStyle}/>
+        <TodoWidget slot="tasks" variant="plain" detailed minimal/>
+      </MinimalWeek>
+    </div>
+  {:else}
+  <div data-field-surface class={`relative z-10 h-screen overflow-hidden ${tone === 'dark' ? 'dashboard-tone-dark text-zinc-900' : 'dashboard-tone-light text-white'}`}>
+    <div class="relative h-full min-w-0 overflow-hidden">
         <div class="standby-layout" in:fly={{ x: standbyMode ? 0 : 120, duration: standbyMode ? 0 : 220 }}>
           <div class="standby-widgets hover-scroll">
             <div class="standby-weather-tasks">
@@ -1461,52 +1127,12 @@
             {/if}
           </div>
         </div>
-      {:else}
-        <div class="hub-main" out:fly={{ x: 180, duration: 220 }}>
-          <div class="hub-panel calendar-panel">
-            <div class={dashboardTextClasses + " h-full"}>
-              <CalendarMonth
-                {monthAnchor}
-                selected={selectedDate}
-                onSelect={onSelect}
-                {events}
-                {holidays}
-                {now}
-                suggestions={dashboardSuggestions}
-                onMonthChange={handleMonthChange}
-                onJumpToToday={jumpToToday}
-                {viewMode}
-                onSetViewMode={setViewMode}
-              />
-            </div>
-          </div>
-          <div class={"hub-panel agenda-panel " + dashboardTextClasses}>
-            <EventsPanel
-              {now}
-              bind:this={agenda}
-              bind:voiceAnchor
-              {voiceActive}
-              allowVoice={isDesktop() && !plannerOpen}
-              {selectedDate}
-              {monthAnchor}
-              {events}
-              {holidays}
-              {tone}
-              suggestions={dashboardSuggestions}
-              onCreate={openAddEventModal}
-              onCreateFromSuggestion={openAddEventModalFromSuggestion}
-              onDismissSuggestion={dismissDashboardSuggestion}
-              onEdit={openEditEventModal}
-              onSelectDate={onSelect}
-            />
-          </div>
-        </div>
-      {/if}
     </div>
   </div>
 
 
 
+  {/if}
   <HueControlModal
     open={hueModalOpen}
     {tone}
@@ -1516,6 +1142,7 @@
     rooms={hueRooms}
     onClose={() => (hueModalOpen = false)}
     onRefresh={loadHueLights}
+    onAllOff={turnAllLightsOff}
     onToggle={(id, on) => updateHueLight(id, { on })}
     onSetBrightness={(id, brightness) => updateHueLight(id, { brightness })}
     onSetColor={(id, hexColor) => updateHueLight(id, { hexColor })}
@@ -1524,6 +1151,7 @@
   />
 
   <AddEventModal
+    minimal
     open={showAddEventModal}
     {tone}
     {selectedDate}
@@ -1532,10 +1160,8 @@
     occurrenceStartAt={editOccurrenceStartAt}
     {outlookConnected}
     {todoEnabled}
-    prefill={addEventPrefill}
-    prefillKey={addEventPrefillKey}
     onClose={closeAddEventModal}
-    onCreated={handleAddEventModalCreated}
+    onCreated={() => loadEvents()}
   />
 
   {#if readOnlyEvent}<ReadOnlyEventSheet event={readOnlyEvent} onClose={() => readOnlyEvent = null} />{/if}
@@ -1570,77 +1196,17 @@
   {/if}
 
 
-  {#if isDesktop() && voiceProfileId && !plannerOpen}
-    <div class="standby-voice-anchor" class:visible={voiceActive}>
-      <div use:placeVoice={standbyMode || upcomingMode ? null : voiceAnchor}>
-        <VoiceAssistant profileId={voiceProfileId} bind:active={voiceActive}
-          selectedDay={toDateInputValue(selectedDate)} onActivity={voiceActivity} />
-      </div>
+  {#if isDesktop() && voiceConfigured && voiceProfileId && !plannerOpen}
+    <div class="voice-dock" class:standby-hidden={(standbyMode || upcomingMode) && !voiceActive}>
+      <VoiceAssistant profileId={voiceProfileId} bind:active={voiceActive}
+        selectedDay={toDateInputValue(selectedDate)} onActivity={scheduleStandby} />
     </div>
-  {/if}
-
-  {#if notesOpen && scribbleEnabled}
-    <SideSheet title="Notizen" icon="note" {tone} onClose={() => notesOpen = false}>
-      <ScribbleWidget expanded rotationSeconds={scribbleStandbySeconds} />
-    </SideSheet>
   {/if}
 </div>
 
 <style>
-  .hub {
-    --hub-surface:rgb(19 22 30 / 54%); --hub-sheen:rgb(222 228 255 / 10%); --hub-line:rgb(245 246 255 / 8%); --hub-hover:rgb(241 243 255 / 8%);
-    --hub-muted:#b8bdc9; --hub-highlight:var(--dashbo-accent-light); --hub-active:color-mix(in srgb,var(--dashbo-accent) 25%,var(--hub-hover));
-    --hub-gap:clamp(8px,1vw,18px);
-    display:grid; grid-template:"header header" 60px "sidebar main" minmax(0,1fr) / clamp(255px,27%,430px) minmax(0,1fr);
-    gap:0 var(--hub-gap);padding:0 var(--hub-gap) var(--hub-gap);
-  }
-  .hub.dashboard-tone-dark {--hub-surface:rgb(247 248 251 / 64%);--hub-sheen:rgb(255 255 255 / 26%);--hub-muted:#414752;--hub-line:rgb(28 36 51 / 10%);--hub-hover:rgb(28 36 51 / 7%);--hub-highlight:color-mix(in srgb,var(--dashbo-accent) 67%,#15191c);}
-  .hub-header {grid-area:header;display:flex;align-items:center;justify-content:space-between;min-width:0;}
-  .brand {display:flex;align-items:center;gap:12px;padding:3px 12px;font-size:1.04rem;font-weight:650;letter-spacing:-.025em;text-shadow:0 1px 5px #0004;}
-  .hub-header nav {display:flex;align-items:center;}
-  .hub-header nav :is(a,button) {width:60px;height:60px;display:grid;place-items:center;border-radius:12px;}
-  .hub-header nav :is(a,button):hover,.hub-header .settings-link {background:var(--hub-hover);}
-  .hub-header nav .mobile-planner {display:none;}
-  .hub-sidebar {grid-area:sidebar;min-height:0;min-width:0;display:flex;flex-direction:column;gap:var(--hub-gap);}
-  .hub-weather {position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;padding:15px clamp(13px,1.3vw,24px);}
-  .hub-panel,.hub-sidebar :global(.widget-surface) {border-radius:13px;background:linear-gradient(125deg,var(--hub-sheen),transparent 74%),var(--hub-surface);border:1px solid var(--hub-line);box-shadow:inset 0 1px 0 rgb(255 255 255 / 4%),0 4px 16px rgb(0 0 0 / 8%);}
-  .hub-blur .hub-panel,.hub-blur .hub-sidebar :global(.widget-surface) {backdrop-filter:blur(10px) saturate(112%);}
-  /* Push the deck's stable 6px scrollbar gutter into the column gap so cards line up with the weather card. */
-  .hub-sidebar :global(.widget-deck) {margin-right:-6px;}
-  .hub-sidebar :global([data-dashboard-widget]:not([inert]) + [data-dashboard-widget]:not([inert])) {padding-top:var(--hub-gap);}
-  .hub-sidebar :global(.widget-surface) {padding:2px 14px 12px;}
-  .hub-sidebar :global([data-dashboard-widget="music"] .widget-surface) {padding:0;overflow:hidden;border:0;}
-  .hub-sidebar :global([data-dashboard-widget="music"] .muso) {border:0;}
-  .hub-sidebar :global([data-dashboard-widget="news"]:not(:has([data-widget-scroll]))) {display:none;}
-  .hub-sidebar :global(.news-height) {height:11.6rem;}
-  .hub-sidebar :global(.news-height--compact) {height:7.8rem;}
-  [data-sidebar-clock] {padding:clamp(4px,.9vw,16px);text-align:center;}
-  [data-sidebar-clock] :global(.select-none) {display:flex;flex-direction:column-reverse;}
-  [data-sidebar-clock] :global(.standby-time) {font-size:clamp(3.2rem,min(6vw,10vh),6.5rem);letter-spacing:-.055em;}
-  [data-sidebar-clock] :global(.date) {font-size:clamp(.85rem,1.1vw,1.2rem);margin:.35em 0 0;font-weight:500;letter-spacing:0;}
-  .hub .workspace {grid-area:main;}
-  .hub-main {--panel-padding:clamp(12px,1.3vw,24px);height:100%;display:flex;flex-direction:column;gap:var(--hub-gap);}
-  .calendar-panel,.agenda-panel {min-height:0;min-width:0;overflow:hidden;padding:var(--panel-padding);}
-  .calendar-panel {flex:1;}
-  /* Leave room for the header, two 64px appointments, their gap and the panel border. */
-  .agenda-panel {display:flex;flex-direction:column;max-height:max(calc(196px + 2 * var(--panel-padding)),29%);}
-  @media(max-width:850px) {.hub {grid-template-columns:235px minmax(0,1fr);}}
-  @media(max-width:767px) {
-    .hub {display:flex;flex-direction:column;gap:8px;overflow:auto;overscroll-behavior:contain;}
-    .hub-header {order:0;flex:none;flex-wrap:wrap;}
-    .hub-header nav {margin-left:auto;max-width:100%;flex-wrap:wrap;}
-    .hub-header nav .mobile-planner {display:grid;}
-    .hub .workspace {order:1;flex:none;overflow:visible;}
-    .hub-main {height:auto;}
-    .calendar-panel {height:max(460px,65dvh);flex:none;}
-    .agenda-panel {max-height:max(230px,32dvh);}
-    .hub-sidebar {order:2;flex:none;}
-    .hub-sidebar :global(.widget-deck) {flex:none;max-height:65dvh;}
-    .hub-sidebar [data-sidebar-clock] {padding:12px;}
-    .brand {padding-left:4px;}
-  }
-  .standby-voice-anchor { position: fixed; bottom: 1.5rem; right: 5.5rem; z-index: 40; visibility: hidden; }
-  .standby-voice-anchor.visible { visibility: visible; }
+  .voice-dock { position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40; }
+  .voice-dock.standby-hidden { visibility:hidden; }
   .standby-layout {
     position: absolute;
     inset: 0;

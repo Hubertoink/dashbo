@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import Check from '@lucide/svelte/icons/check';
   import { listTags, listPersons, type EventDto, type TagDto, type PersonDto } from '$lib/api';
   import { isDesktop } from '$lib/desktop';
   import { defaultFamilyCalendar } from '$lib/defaultCalendar';
@@ -21,6 +23,35 @@
   let initialized = false;
   let selecting = false;
   const desktop = isDesktop();
+  const targets = ['Familien-Webkalender · dashbohub.de', 'Lokaler Kalender'];
+  let picker: HTMLElement;
+  let trigger: HTMLButtonElement;
+  let expanded = false;
+  $: selectedIndex = webCalendarId == null ? 1 : 0;
+
+  async function openMenu() {
+    expanded = true;
+    await tick();
+    picker?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[selectedIndex]?.focus();
+  }
+  function choose(index: number) {
+    expanded = false;
+    trigger.focus();
+    if (index !== selectedIndex) void selectCalendar(index === 0 ? familyId : null);
+  }
+  function navigate(e: KeyboardEvent, index: number) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      expanded = false;
+      trigger.focus();
+    } else if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? targets.length - 1
+        : (index + (e.key === 'ArrowDown' ? 1 : -1) + targets.length) % targets.length;
+      picker.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[next]?.focus();
+    }
+  }
 
   async function selectCalendar(id: number | null) {
     const version = ++request;
@@ -75,14 +106,24 @@
   {#if event}
     <p class="origin">{event.source === 'web' ? 'Familien-Webkalender · dashbohub.de' : 'Lokaler Kalender'}</p>
   {:else}
-    <label>
+    <div class="picker" bind:this={picker} on:focusout={e => { if (!picker.contains(e.relatedTarget as Node | null)) expanded = false; }}>
       <span class="sheet-label">Kalender</span>
-      <select class="sheet-field" {disabled} value={webCalendarId == null ? 'local' : 'web'}
-        on:change={e => selectCalendar(e.currentTarget.value === 'web' ? familyId : null)}>
-        <option value="web">Familien-Webkalender · dashbohub.de</option>
-        <option value="local">Lokaler Kalender</option>
-      </select>
-    </label>
+      <button type="button" class="picker-trigger" bind:this={trigger} {disabled} aria-haspopup="menu" aria-expanded={expanded}
+        aria-label={`Kalender: ${targets[selectedIndex]}`} on:click={() => expanded ? expanded = false : openMenu()}
+        on:keydown={e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); void openMenu(); } }}>
+        {targets[selectedIndex]} <ChevronDown size={16} aria-hidden="true"/>
+      </button>
+      {#if expanded}
+        <div class="picker-menu" role="menu" aria-label="Kalender auswählen">
+          {#each targets as target, i}
+            <button type="button" role="menuitemradio" aria-checked={selectedIndex === i} tabindex={selectedIndex === i ? 0 : -1}
+              on:keydown={e => navigate(e,i)} on:click={() => choose(i)}>
+              {target}{#if selectedIndex === i}<Check size={16} aria-hidden="true"/>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/if}
 {/if}
 {#if issue}
@@ -94,6 +135,13 @@
 {/if}
 
 <style>
+  .picker { position:relative; }
+  .picker-trigger,.picker-menu button { display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 12px;text-align:left;font-size:14px; }
+  .picker-trigger { color:inherit;background:#ffffff08;border:1px solid #ffffff26;border-radius:9px;min-height:42px; }
+  .picker-menu { position:absolute;z-index:3;inset:auto 0 auto;margin-top:4px;padding:4px;background:#1a1b1d;color:#fafafa;border:1px solid #ffffff26;border-radius:11px;box-shadow:0 6px 20px #0005; }
+  .picker-menu button { border-radius:7px; }
+  .picker-menu button:hover,.picker-menu button:focus-visible { background:#ffffff13; }
+  .picker-menu [aria-checked=true] { color:var(--sheet-light,#fff); }
   .origin { color: #b6c5bf; font-size: 12px; }
   .notice { display: flex; flex-wrap: wrap; gap: .5rem; color: #f3c3a9; font-size: 13px; }
   .notice p { width: 100%; }

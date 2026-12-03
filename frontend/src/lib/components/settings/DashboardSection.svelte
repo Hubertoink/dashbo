@@ -5,6 +5,7 @@
   import DashboardPreview from '$lib/components/DashboardPreview.svelte';
   import type { FieldAppearance } from '$lib/livingField/appearance';
   import BackgroundSection from '$lib/components/settings/BackgroundSection.svelte';
+  import type { BackgroundMotif } from '$lib/animatedBackgrounds';
   import DashboardWidgetsSection from '$lib/components/settings/DashboardWidgetsSection.svelte';
 
   type HeosPlayerDto = { pid: number; name: string; model?: string };
@@ -91,6 +92,8 @@
   export let getHeosGroupLeaderPid: (g: HeosGroupDto) => number | null;
 
   export let backgroundRotateEnabled: boolean;
+  export let backgroundAlpineCloudsEnabled: boolean;
+  export let backgroundAnimationMotif: BackgroundMotif;
   export let backgroundLivingFieldEnabled: boolean;
   export let livingFieldAppearance: FieldAppearance;
 
@@ -186,6 +189,8 @@
         {authed}
         {settings}
         bind:backgroundRotateEnabled
+        bind:backgroundAlpineCloudsEnabled
+        bind:backgroundAnimationMotif
         bind:backgroundLivingFieldEnabled
         bind:livingFieldAppearance
         bind:backgroundRotateImages

@@ -18,6 +18,7 @@
   export let compact = false;
   export let onToggleExpand: (() => void) | null = null;
   export let showAddButton = true;
+  export let minimal = false;
 
   let listName = 'Dashbo';
   let listNames: string[] = [];
@@ -273,7 +274,7 @@
 
 <div class="todo {containerClass} {showDetails ? 'flex-1 flex flex-col min-h-0' : ''}">
   <div class="todo-head">
-    <h3><ClipboardCheck size={19} aria-hidden="true" /> To Do</h3>
+    {#if !minimal}<h3><ClipboardCheck size={19} aria-hidden="true" /> To Do</h3>{/if}
     <div class="todo-tools">
       {#if onToggleExpand}
         <button
@@ -359,6 +360,7 @@
 </style>
 
 <TodoModal
+  {minimal}
   open={modalOpen}
   mode={modalMode}
   item={modalItem}

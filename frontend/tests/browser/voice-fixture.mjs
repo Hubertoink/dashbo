@@ -96,7 +96,6 @@ export async function openFixture() {
       qa.microphoneError = microphoneError;
       localStorage.setItem('dashbo_voice_auto_send',String(autoSend));
     },{actions,autoSend,failTts,delayReply,microphoneError});
-    if (!await button('Sprachsteuerung starten').isVisible()) await button('Agenda-Aktionen einblenden').click();
     await button('Sprachsteuerung starten').click();
   }
   async function startRecording(actions, options) {

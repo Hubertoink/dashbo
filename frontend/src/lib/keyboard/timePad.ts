@@ -28,7 +28,7 @@ export function createTimePad() {
   function finish() {
     if (digits === null) return;
     if (!digits) write('');
-    else write(digits.slice(0, 2).padStart(2, '0') + ':' + digits.slice(2).padStart(2, '0'));
+    else write(digits.slice(0, 2).padStart(2, '0') + ':' + digits.slice(2).padEnd(2, '0'));
     digits = null;
   }
 
@@ -38,7 +38,7 @@ export function createTimePad() {
       input = target;
       initial = target.value;
       digits = null;
-      label.textContent = target.getAttribute('aria-label') || 'Uhrzeit';
+      label.textContent = target.getAttribute('aria-label') || target.labels?.[0]?.textContent?.trim() || 'Uhrzeit';
       output.setAttribute('aria-label', 'Zeiteingabe');
       render();
     },

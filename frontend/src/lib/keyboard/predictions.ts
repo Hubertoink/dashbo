@@ -46,6 +46,8 @@ function privateField(field: Field) {
 
 export function predictionContext(field: Field): Context | null {
   if (!normalText(field) || privateField(field) || field.matches('[data-no-media],[data-no-suggestions]') || field.spellcheck === false) return null;
+  const context = field.dataset.kbContext;
+  if (context === 'event' || context === 'task' || context === 'place' || context === 'note' || context === 'search') return context;
   const label = fieldLabel(field);
   if (field.type === 'search') return 'search';
   const formId = field.form?.id || '';

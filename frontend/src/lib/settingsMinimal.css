@@ -1,0 +1,144 @@
+/* Minimal design layer for the settings page. Every rule is scoped to .settings-minimal and
+   uses one extra class of specificity so it wins over Tailwind utilities and Svelte-scoped styles. */
+.settings-shell.settings-minimal {
+  --m-fg: #fff;
+  --m-dim: rgba(255, 255, 255, .55);
+  --m-faint: rgba(255, 255, 255, .3);
+  --m-hair: rgba(255, 255, 255, .12);
+  --m-ease: cubic-bezier(.2, .8, .2, 1);
+  background: #0a0a0a;
+  accent-color: #fff;
+  font-feature-settings: "tnum", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Header: plain arrow + light title, no boxes */
+.settings-shell.settings-minimal > header {
+  background: rgba(10, 10, 10, .82);
+  border-bottom: 1px solid transparent;
+  backdrop-filter: blur(20px);
+}
+.settings-shell.settings-minimal > header > div { max-width: 720px; padding: 28px 24px 18px; gap: 14px; }
+.settings-shell.settings-minimal > header a {
+  width: 36px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: var(--m-dim);
+  margin-left: -8px; transition: color .2s, background .2s;
+}
+.settings-shell.settings-minimal > header a:hover { color: var(--m-fg); background: rgba(255, 255, 255, .08); }
+.settings-shell.settings-minimal > header a svg { width: 22px; height: 22px; stroke-width: 1.5; }
+.settings-shell.settings-minimal > header h1.font-semibold { font-size: clamp(28px, 4vw, 40px); font-weight: 200; letter-spacing: -.03em; line-height: 1; }
+.settings-shell.settings-minimal > .max-w-3xl { max-width: 720px; padding-inline: 24px; }
+
+/* Sections: small uppercase labels, generous spacing */
+.settings-shell.settings-minimal section { margin-bottom: 56px; }
+.settings-shell.settings-minimal section > h2,
+.settings-shell.settings-minimal section > header h2,
+.settings-shell.settings-minimal section > div > h2 {
+  margin-bottom: 10px; font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--m-dim);
+}
+.settings-shell.settings-minimal h3 { font-weight: 400; color: var(--m-fg); }
+.settings-shell.settings-minimal :is(.font-semibold, .font-bold) { font-weight: 500; }
+.settings-shell.settings-minimal strong { font-weight: 500; }
+
+/* Cards become hairline-separated rows on the page background */
+.settings-shell.settings-minimal section > h2 { padding-bottom: 12px; border-bottom: 1px solid var(--m-hair); margin-bottom: 0; }
+.settings-shell.settings-minimal :is(
+  .rounded-xl.bg-white\/5, .rounded-xl.border.border-white\/10, .rounded-lg.border.bg-white\/5,
+  .profile-card, .wake-card, .keyboard-settings, [role="region"].rounded-xl
+):not(a, button) {
+  background: transparent; border: 0; border-bottom: 1px solid var(--m-hair);
+  border-radius: 0; padding: 20px 0; box-shadow: none;
+}
+.settings-shell.settings-minimal :is(.rounded-xl, .rounded-lg, .profile-card, .wake-card, [role="region"]) :is(.rounded-xl.bg-white\/5, .rounded-xl.border.border-white\/10, .rounded-lg.border.bg-white\/5):not(a, button) { border-bottom: 0; padding: 8px 0; }
+.settings-shell.settings-minimal .border-b.border-white\/10.bg-white\/5 { background: transparent; padding-left: 0; padding-right: 0; border-bottom: 0; }
+.settings-shell.settings-minimal [role="region"].rounded-xl > .p-4 { padding: 12px 0 0; }
+.settings-shell.settings-minimal [role="region"].rounded-xl > div:first-child { padding-top: 0; padding-bottom: 0; }
+.settings-shell.settings-minimal [role="region"].rounded-xl > div:first-child > span.text-lg,
+.settings-shell.settings-minimal [role="region"].rounded-xl > div:first-child .uppercase { display: none; }
+.settings-shell.settings-minimal [role="region"].rounded-xl > div:first-child .font-medium { font-size: 17px; font-weight: 400; }
+.settings-shell.settings-minimal :is(.border-white\/10, .border-white\/15) { border-color: var(--m-hair); }
+.settings-shell.settings-minimal .space-y-3 > :not([hidden]) ~ :not([hidden]) { margin-top: 0; }
+/* Text */
+.settings-shell.settings-minimal p { line-height: 1.55; }
+.settings-shell.settings-minimal :is(.text-white\/65, .text-white\/60, .text-white\/70, .text-white\/75, .text-white\/50) { color: var(--m-dim); }
+.settings-shell.settings-minimal :is(.text-white\/40, .text-white\/45) { color: var(--m-faint); }
+.settings-shell.settings-minimal a:not([class]) { color: var(--m-fg); text-decoration-color: var(--m-faint); text-underline-offset: 3px; }
+
+/* Inputs: underline only */
+.settings-shell.settings-minimal :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea) {
+  background: transparent; border: 0; border-bottom: 1px solid var(--m-hair); border-radius: 0;
+  padding-left: 0; padding-right: 0; color: var(--m-fg); font-weight: 300; box-shadow: none; outline: none;
+  transition: border-color .2s;
+}
+.settings-shell.settings-minimal textarea { padding-top: 8px; }
+.settings-shell.settings-minimal :is(input, select, textarea):focus { border-bottom-color: var(--m-fg); box-shadow: none; --tw-ring-shadow: 0 0 #0000; }
+.settings-shell.settings-minimal :is(input, textarea)::placeholder { color: var(--m-faint); }
+.settings-shell.settings-minimal select option { background: #141414; }
+.settings-shell.settings-minimal input[type="checkbox"]:not(.sr-only) { width: 18px; height: 18px; border-radius: 4px; background-color: transparent; border: 1px solid rgba(255, 255, 255, .45); color: #fff; }
+.settings-shell.settings-minimal input[type="checkbox"]:not(.sr-only):checked { background-color: #fff; border-color: #fff; background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e"); }
+.settings-shell.settings-minimal input[type="radio"] { width: 18px; height: 18px; color: #fff; background-color: transparent; border: 1px solid rgba(255, 255, 255, .45); }
+.settings-shell.settings-minimal input[type="radio"]:checked { background-color: #fff; border-color: #fff; background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3' fill='%23000'/%3e%3c/svg%3e"); }
+.settings-shell.settings-minimal :is(input[type="checkbox"], input[type="radio"]):focus { --tw-ring-shadow: 0 0 #0000; box-shadow: none; outline: 1px solid rgba(255, 255, 255, .6); outline-offset: 2px; }
+.settings-shell.settings-minimal input[type="range"] { height: 2px; background: var(--m-hair); accent-color: #fff; }
+
+/* Buttons: ghost pills, primary = solid white */
+.settings-shell.settings-minimal button:is(.bg-white\/10, .bg-white\/15, .bg-white\/20, .secondary, .action, .check, .cancel):not(.w-11):not([role="switch"]),
+.settings-shell.settings-minimal button:is([class*="bg-emerald-500"], [class*="bg-cyan-500"], [class*="bg-sky-500"], [class*="bg-violet-500"]),
+.settings-shell.settings-minimal a.bg-white\/10 {
+  background: transparent; border: 1px solid var(--m-hair); border-radius: 999px; color: var(--m-fg);
+  font-weight: 400; box-shadow: none; padding-inline: 16px; transition: border-color .2s, background .2s;
+}
+.settings-shell.settings-minimal button:is(.bg-white\/10, .bg-white\/15, .bg-white\/20, .secondary, .action, .check, .cancel, [class*="bg-emerald-500"], [class*="bg-cyan-500"]):hover:enabled {
+  background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .35);
+}
+.settings-shell.settings-minimal :is(.dashbo-primary, .liquid) {
+  background: #fff; color: #000; border: 0; border-radius: 999px; box-shadow: none; font-weight: 500; outline: none;
+}
+.settings-shell.settings-minimal :is(.dashbo-primary, .liquid):hover:enabled { box-shadow: none; background: rgba(255, 255, 255, .85); }
+.settings-shell.settings-minimal .liquid::before { background: rgba(0, 0, 0, .12); mask-image: none; }
+.settings-shell.settings-minimal .liquid.working { outline: 0; }
+.settings-shell.settings-minimal :is(.danger, .text-action) { background: transparent; border: 0; color: var(--m-dim); font-weight: 400; padding-inline: 0; box-shadow: none; }
+.settings-shell.settings-minimal .danger:hover:enabled { color: #ff8a8a; background: transparent; }
+.settings-shell.settings-minimal .text-action:hover:enabled { color: var(--m-fg); }
+
+/* Switches: white track with black knob when on */
+.settings-shell.settings-minimal :is(button.w-11.rounded-full, .switch-track, .wake-toggle .switch, .switch) { background: rgba(255, 255, 255, .16); box-shadow: none; border: 0; }
+.settings-shell.settings-minimal :is(.dashbo-switch-on, .switch[aria-checked="true"], .auto-send input:checked + .switch-track, .wake-toggle input:checked + .switch) { background: rgba(255, 255, 255, .9); }
+.settings-shell.settings-minimal .dashbo-switch-on > span,
+.settings-shell.settings-minimal .switch[aria-checked="true"] span { background: #0a0a0a; box-shadow: none; }
+.settings-shell.settings-minimal :is(.auto-send input:checked + .switch-track, .wake-toggle input:checked + .switch)::before { background: #0a0a0a; }
+
+/* Status chips & badges: quiet text */
+.settings-shell.settings-minimal :is(.chip, .badge) {
+  background: transparent; border: 0; padding: 0; font-size: 12px; font-weight: 400; color: var(--m-dim);
+}
+.settings-shell.settings-minimal :is(.chip, .badge)::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.settings-shell.settings-minimal .chip.verified { color: #9fe3c4; }
+.settings-shell.settings-minimal .chip.invalid { color: #ff9d9d; }
+.settings-shell.settings-minimal .chip i { display: none; }
+
+/* Expandable rows */
+.settings-shell.settings-minimal details { border: 0; border-top: 1px solid var(--m-hair); background: transparent; border-radius: 0; }
+.settings-shell.settings-minimal summary { padding: 16px 0; font-size: 15px; font-weight: 400; }
+.settings-shell.settings-minimal .avatar { background: transparent; border: 1px solid var(--m-hair); color: var(--m-fg); font-weight: 300; }
+.settings-shell.settings-minimal .identity-text strong { font-size: 17px; font-weight: 400; }
+
+/* Choice tiles (text style, background mode …) */
+.settings-shell.settings-minimal .dashbo-choice { background: rgba(255, 255, 255, .06); border-color: #fff; }
+.settings-shell.settings-minimal :is(.mode-picker label, .modes label) { border-radius: 10px; }
+.settings-shell.settings-minimal :is(.mode-picker label.chosen, .modes .chosen) { border-color: #fff; background: rgba(255, 255, 255, .06); }
+
+/* Dialogs keep a surface, styled like the minimal sheets */
+.settings-shell.settings-minimal :is(.rounded-dialog, dialog) {
+  background: rgba(14, 14, 14, .94); border: 0; border-radius: 22px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+  backdrop-filter: blur(24px);
+}
+.settings-shell.settings-minimal :is(.rounded-dialog, dialog) .rounded-lg.border.bg-white\/5 { border-top: 1px solid var(--m-hair); border-bottom: 0; }
+
+/* Save dock & notices */
+.settings-shell.settings-minimal .save-dock button { border-radius: 999px; font-weight: 500; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+.settings-shell.settings-minimal :is(.notice, .text-red-400, .text-rose-300) { font-size: 13px; }
+
+@media (max-width: 640px) {
+  .settings-shell.settings-minimal > header > div { padding: 20px 18px 12px; }
+  .settings-shell.settings-minimal > .max-w-3xl { padding-inline: 18px; }
+}
