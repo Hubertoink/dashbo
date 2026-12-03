@@ -64,21 +64,18 @@ FIXTURE = r"""
     }
     throw Error('Missing '+selector+'; '+document.body.innerText.slice(-600));
   }
-  function click(element) {
-    const r = element.getBoundingClientRect();
-    report('click', [Math.round(r.left+r.width/2), Math.round(r.top+r.height/2)]);
+  function activate(element) {
+    element.focus();
+    if (document.activeElement !== element) throw Error('Cannot focus '+element.getAttribute('aria-label'));
+    report('press-enter', null);
   }
   window.addEventListener('load', async () => {
     try {
-      const start = await waitFor('[aria-label="Sprachsteuerung starten"]');
-      if (start.closest('[inert]')) {
-        click(await waitFor('[aria-label="Agenda-Aktionen einblenden"]'));
-        await sleep(500);
-      }
-      click(start);
+      activate(await waitFor('[aria-label="Agenda-Aktionen einblenden"]'));
+      activate(await waitFor('#day-agenda-actions[data-expanded=true] [aria-label="Sprachsteuerung starten"]'));
       const stop = await waitFor('[data-voice-phase=listening]');
       await sleep(2000);
-      click(stop);
+      activate(stop);
     } catch (error) { report('error', String(error)); }
   });
 })();
@@ -130,10 +127,8 @@ def capture(root, mode):
 
     def receive(_manager, result):
         message = json.loads(result.get_js_value().to_string())
-        if message["type"] == "click":
-            x, y = message["data"]
-            subprocess.run(["xdotool", "mousemove", "--window", str(window.get_window().get_xid()),
-                            str(x), str(y), "click", "1"], check=True)
+        if message["type"] == "press-enter":
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True)
         else:
             messages.append(message)
             Gtk.main_quit()
@@ -141,6 +136,7 @@ def capture(root, mode):
     view.connect("permission-request", permit)
     manager.connect("script-message-received::test", receive)
     window.show_all()
+    view.grab_focus()
     view.load_uri("tauri://localhost/")
     GLib.timeout_add_seconds(48, Gtk.main_quit)
     Gtk.main()
