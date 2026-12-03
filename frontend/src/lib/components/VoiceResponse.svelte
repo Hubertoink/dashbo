@@ -90,17 +90,17 @@
 </div>
 
 <style>
-  .response { padding: 16px 16px 10px; text-align: left; color: #fafafa; font-size: .9375rem; line-height: 1.4; overflow-wrap: anywhere; }
-  p { margin: 0; font-size: 1rem; font-weight: 500; animation: question-up 300ms cubic-bezier(.22,.80,.24,1) both; }
+  .response { padding: 20px 20px 12px; text-align: left; color: #fafafa; font-size: .9375rem; line-height: 1.45; overflow-wrap: anywhere; }
+  p { margin: 0; font-size: 1.0625rem; font-weight: 300; animation: question-up 300ms cubic-bezier(.22,.80,.24,1) both; }
   p:focus { outline: none; }
-  small { display: block; margin-top: 5px; color: #eed5d0; }
-  .actions { display: grid; gap: 5px; margin-top: 12px; animation: actions-in 200ms 80ms ease-out both; }
+  small { display: block; margin-top: 6px; color: #ffffffa0; font-size: .8125rem; }
+  .actions { display: grid; gap: 6px; margin-top: 16px; animation: actions-in 200ms 80ms ease-out both; }
   .decisions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-  .choices { display: grid; gap: 5px; }
-  button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 8px 12px; border: 1px solid #ffffff3d; border-radius: 12px; background: #ffffff10; color: inherit; font: inherit; touch-action: manipulation; }
-  button.yes { color: var(--dashbo-accent-ink,white); background: var(--dashbo-accent,#188369); }
-  .decisions button { font-weight: 650; }
-  .choice { justify-content: space-between; text-align: left; }
+  .choices { display: grid; gap: 6px; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 8px 14px; border: 1px solid #ffffff26; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 400; touch-action: manipulation; }
+  button.yes { color: #0a0a0a; background: #fff; border-color: #fff; }
+  .decisions button { font-weight: 500; }
+  .choice { justify-content: space-between; text-align: left; border-radius: 14px; }
   button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
   button:active { box-shadow: inset 0 0 0 2px #ffffff90; }
   @media (hover: hover) { button:hover { border-color: #ffffff99; } }

@@ -1,10 +1,17 @@
 <script lang="ts">
   import type { PersonDto, TagColorKey } from '$lib/api';
 
+  import AppDropdown from '../AppDropdown.svelte';
   import PastelColorPicker from '$lib/components/settings/PastelColorPicker.svelte';
 
   export let authed: boolean;
 
+  export let familyCalendarId: number | null;
+  export let personCalendarId: number | null;
+  export let personsReady: boolean;
+  export let personsBusy: boolean;
+  export let onPersonCalendar: (id: number | null) => void;
+  export let retryPersons: () => void;
   export let persons: PersonDto[];
   export let newPersonName: string;
   export let newPersonColor: string;
@@ -35,6 +42,12 @@
   {#if !authed}
     <div class="text-white/40 text-sm">Login erforderlich</div>
   {:else}
+    {#if familyCalendarId !== null}
+      <div class="mb-3"><AppDropdown label="Kalender" options={['Familien-Webkalender · dashbohub.de','Lokaler Kalender']}
+        selectedIndex={personCalendarId === null ? 1 : 0} disabled={personsBusy}
+        onChoose={index => onPersonCalendar(index === 0 ? familyCalendarId : null)}/></div>
+    {/if}
+    <fieldset disabled={!personsReady || personsBusy} class="min-w-0">
     <div class="flex gap-2 mb-3">
       <input
         class="flex-1 h-9 px-3 rounded-lg bg-white/10 border-0 text-sm placeholder:text-white/40"
@@ -81,9 +94,7 @@
       </button>
     </div>
 
-    {#if personError}
-      <div class="text-red-400 text-xs mb-2">{personError}</div>
-    {/if}
+
 
     <div class="flex flex-wrap gap-2">
       {#each persons as p (p.id)}
@@ -111,9 +122,15 @@
           </button>
         </div>
       {/each}
-      {#if persons.length === 0}
+      {#if personsReady && persons.length === 0}
         <div class="text-white/40 text-sm">Keine Personen</div>
       {/if}
     </div>
+    </fieldset>
+    {#if personError}
+      <div role="alert" class="text-red-400 text-xs mt-2">{personError}
+        {#if !personsReady}<button class="underline" on:click={retryPersons}>Erneut laden</button>{/if}
+      </div>
+    {:else if !personsReady}<span class="text-sm text-white/50">Personen werden geladen …</span>{/if}
   {/if}
 </div>

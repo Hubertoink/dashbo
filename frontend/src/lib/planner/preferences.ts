@@ -1,4 +1,5 @@
 import { mediaUrl } from '$lib/desktop';
+import { selectedMotif } from '$lib/animatedBackgrounds';
 import type { SettingsDto } from '$lib/api';
 
 export type PlannerViewMode = 'agenda' | 'week' | 'month';
@@ -7,6 +8,7 @@ export type PlannerWeekSpan = 3 | 7;
 export const DEFAULT_BACKGROUND = '/a_foggy_forest_with_trees.jpg';
 
 export function pickPlannerBackground(settings: SettingsDto, fallback = DEFAULT_BACKGROUND): string {
+  if (settings.backgroundAlpineCloudsEnabled) return selectedMotif(settings.backgroundAnimationMotif).poster;
   const uploaded = (settings.images ?? []).map((image) => mediaUrl(image));
   if (uploaded.length > 0) {
     const preferred = settings.background ? mediaUrl(settings.background) : null;
@@ -17,8 +19,8 @@ export function pickPlannerBackground(settings: SettingsDto, fallback = DEFAULT_
   return fallback;
 }
 
-export function rotatingPhotos(settings: Pick<SettingsDto,'images'|'backgroundRotateImages'|'backgroundRotateEnabled'>): string[] {
-  if (!settings.backgroundRotateEnabled) return [];
+export function rotatingPhotos(settings: Pick<SettingsDto,'images'|'backgroundRotateImages'|'backgroundRotateEnabled'|'backgroundAlpineCloudsEnabled'>): string[] {
+  if (!settings.backgroundRotateEnabled || settings.backgroundAlpineCloudsEnabled) return [];
   const uploaded = settings.images ?? [];
   const subset = settings.backgroundRotateImages?.filter(name => uploaded.includes(name)) ?? [];
   return (subset.length ? subset : uploaded).map(mediaUrl);

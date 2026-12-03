@@ -1,6 +1,6 @@
 {
   "name": "dashbohub",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "private": true,
   "scripts": {
     "desktop:dev": "node scripts/desktop.mjs dev",

@@ -18,6 +18,7 @@
   export let compact = false;
   export let onToggleExpand: (() => void) | null = null;
   export let showAddButton = true;
+  export let minimal = false;
 
   let listName = 'Dashbo';
   let listNames: string[] = [];
@@ -273,7 +274,7 @@
 
 <div class="todo {containerClass} {showDetails ? 'flex-1 flex flex-col min-h-0' : ''}">
   <div class="todo-head">
-    <h3><ClipboardCheck size={19} aria-hidden="true" /> To Do</h3>
+    {#if !minimal}<h3><ClipboardCheck size={19} aria-hidden="true" /> To Do</h3>{/if}
     <div class="todo-tools">
       {#if onToggleExpand}
         <button
@@ -348,17 +349,18 @@
   .todo-list {display:flex;flex-direction:column;}
   .todo-row {display:flex;align-items:center;gap:6px;min-height:44px;}
   .todo-row + .todo-row {border-top:1px solid rgb(255 255 255 / 9%);}
-  .check {display:grid;place-items:center;width:36px;height:40px;margin-left:-8px;flex:none;}
+  .check {display:grid;place-items:center;width:36px;height:40px;flex:none;}
   .check span {display:grid;place-items:center;width:19px;height:19px;border-radius:5px;border:1.5px solid rgb(255 255 255 / 45%);}
   .check.done span {border-color:transparent;background:var(--dashbo-accent, #8b7fd1);}
   .source {width:8px;height:8px;border-radius:50%;flex:none;}
   .title {flex:1;min-width:0;min-height:40px;text-align:left;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .title small {margin-left:.3em;font-size:.85em;opacity:.6;}
-  .more {display:grid;place-items:center;width:32px;height:40px;margin-right:-8px;flex:none;border-radius:8px;color:rgb(255 255 255 / 50%);}
+  .more {display:grid;place-items:center;width:32px;height:40px;flex:none;border-radius:8px;color:rgb(255 255 255 / 50%);}
   .more:hover {color:white;background:rgb(255 255 255 / 8%);}
 </style>
 
 <TodoModal
+  {minimal}
   open={modalOpen}
   mode={modalMode}
   item={modalItem}

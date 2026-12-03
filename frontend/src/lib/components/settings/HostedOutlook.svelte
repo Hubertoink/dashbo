@@ -33,6 +33,7 @@
         await desktopRequest('/outlook/dashbohub/connect', { method: 'POST' });
         notice = 'Schließe die Microsoft-Anmeldung im Browser ab. Der Webkalender übernimmt die Verbindung.';
       }
+      if (action !== 'connect') window.dispatchEvent(new Event('family-calendar-changed'));
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { busy = false; }
   }

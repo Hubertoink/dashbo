@@ -61,6 +61,40 @@ fn desktop_sessions_media_and_settings_stay_with_their_profiles() {
     call("POST", "/users", t, second.clone()).unwrap();
     let login = call("POST", "/auth/login", "", second).unwrap();
     let other = login["token"].as_str().unwrap();
+    let motif_route = "/settings/background/animation-motif";
+    for motif in ["alpenwolken", "morgennebel", "bahnuebergang", "waldnebel", "wasserfall"] {
+        call("POST", motif_route, t, json!({"motif":motif})).unwrap();
+        assert_eq!(
+            call("GET", "/settings", t, Value::Null).unwrap()["backgroundAnimationMotif"],
+            motif
+        );
+    }
+    assert!(call("POST", motif_route, t, json!({"motif":"unbekannt"})).is_err());
+    assert_eq!(
+        call("GET", "/settings", t, Value::Null).unwrap()["backgroundAnimationMotif"],
+        "wasserfall"
+    );
+    assert_eq!(
+        call("GET", "/settings", other, Value::Null).unwrap()["backgroundAnimationMotif"],
+        "alpenwolken"
+    );
+    for enabled in [true, false] {
+        call(
+            "POST",
+            "/settings/background/alpine-clouds",
+            t,
+            json!({"enabled":enabled}),
+        )
+        .unwrap();
+        assert_eq!(
+            call("GET", "/settings", t, Value::Null).unwrap()["backgroundAlpineCloudsEnabled"],
+            enabled
+        );
+        assert_eq!(
+            call("GET", "/settings", other, Value::Null).unwrap()["backgroundAlpineCloudsEnabled"],
+            false
+        );
+    }
     call("POST", "/settings/weather", t, json!({"location":"Bremen"})).unwrap();
     assert_eq!(
         call("GET", "/settings", other, Value::Null).unwrap()["weatherLocation"],

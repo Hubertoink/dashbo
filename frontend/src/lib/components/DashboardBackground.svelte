@@ -6,6 +6,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import LivingField from '$lib/components/LivingField.svelte';
+  import AnimatedBackground from '$lib/components/AnimatedBackground.svelte';
+  import { animatedBackgrounds } from '$lib/animatedBackgrounds';
   import { fieldAppearance, type FieldAppearance } from '$lib/livingField/appearance';
   import { samplePhoto, topEdgeColor, type PhotoSample } from '$lib/backgroundPhoto';
   import { captionColor, isWindowsDesktop, neutralCaption, tintCaption } from '$lib/windowsCaption';
@@ -27,6 +29,7 @@
   let width = 0, height = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   $: showPhoto = !livingField || appearance.overlay;
+  $: activeMotif = animatedBackgrounds.find(motif => motif.poster === activeImage);
   $: if (mounted) startPhotos(showPhoto, imageUrl, rotation);
   $: if (windows) {
     const color = showPhoto ? (photo && topEdgeColor(photo, width, height)) : parseInt(appearance.base.slice(1), 16);
@@ -87,7 +90,9 @@
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} />
 <div class="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-  {#if showPhoto && activeImage}
+  {#if showPhoto && activeMotif}
+    <div class="absolute inset-0" style:filter={filter}><AnimatedBackground motif={activeMotif} /></div>
+  {:else if showPhoto && activeImage}
     <div class="absolute inset-0 bg-cover bg-center" class:kenburns={animatePhoto}
       style:background-image={`url('${activeImage}')`} style:filter={filter}></div>
   {/if}

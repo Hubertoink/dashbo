@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AppDropdown from './AppDropdown.svelte';
   import { listTags, listPersons, type EventDto, type TagDto, type PersonDto } from '$lib/api';
   import { isDesktop } from '$lib/desktop';
   import { defaultFamilyCalendar } from '$lib/defaultCalendar';
@@ -21,7 +22,7 @@
   let initialized = false;
   let selecting = false;
   const desktop = isDesktop();
-
+  const targets = ['Familien-Webkalender · dashbohub.de', 'Lokaler Kalender'];
   async function selectCalendar(id: number | null) {
     const version = ++request;
     if (!event && (initialized ? webCalendarId : prefillCalendarId) !== id) onTargetChange();
@@ -75,14 +76,8 @@
   {#if event}
     <p class="origin">{event.source === 'web' ? 'Familien-Webkalender · dashbohub.de' : 'Lokaler Kalender'}</p>
   {:else}
-    <label>
-      <span class="sheet-label">Kalender</span>
-      <select class="sheet-field" {disabled} value={webCalendarId == null ? 'local' : 'web'}
-        on:change={e => selectCalendar(e.currentTarget.value === 'web' ? familyId : null)}>
-        <option value="web">Familien-Webkalender · dashbohub.de</option>
-        <option value="local">Lokaler Kalender</option>
-      </select>
-    </label>
+    <AppDropdown label="Kalender" options={targets} selectedIndex={webCalendarId == null ? 1 : 0}
+      {disabled} onChoose={i => void selectCalendar(i === 0 ? familyId : null)}/>
   {/if}
 {/if}
 {#if issue}

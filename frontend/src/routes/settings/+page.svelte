@@ -10,6 +10,7 @@
   import SettingsSaveDock from '$lib/components/settings/SettingsSaveDock.svelte';
   import { page } from '$app/stores';
   import { fade, fly } from 'svelte/transition';
+  import { selectedMotif, type BackgroundMotif } from '$lib/animatedBackgrounds';
   import {
     login,
     setToken,
@@ -57,6 +58,8 @@
     setClockStyle,
     uploadBackgroundWithProgress,
     setBackgroundRotateEnabled,
+    setBackgroundAlpineCloudsEnabled,
+    setBackgroundAnimationMotif,
     setBackgroundLivingFieldEnabled,
     setLivingFieldAppearance,
     setBackgroundRotateImages,
@@ -112,6 +115,9 @@
 
   import CalendarSection from '$lib/components/settings/CalendarSection.svelte';
   import DashboardSection from '$lib/components/settings/DashboardSection.svelte';
+  import '$lib/settingsMinimal.css';
+  import SettingsNav from '$lib/components/settings/SettingsNav.svelte';
+  let settingsShellEl: HTMLElement | null = null;
   import UsersSection from '$lib/components/settings/UsersSection.svelte';
   import AccountSection from '$lib/components/settings/AccountSection.svelte';
   import FirstRunSection from '$lib/components/settings/FirstRunSection.svelte';
@@ -171,7 +177,15 @@
   let localPreferencesLoaded = false;
   let users: UserDto[] = [];
 
+  import { defaultFamilyCalendar } from '$lib/defaultCalendar';
   let persons: PersonDto[] = [];
+  let familyCalendarId: number | null = null;
+  let personCalendarId: number | null = null;
+  let personsReady = false;
+  let personsBusy = false;
+  let personRequest = 0;
+  let personCalendarKnown = false;
+
   let newPersonName = '';
   let newPersonColor: PersonColorKey = 'cyan';
   let personError: string | null = null;
@@ -259,6 +273,8 @@
   let uploadError: string | null = null;
 
   let backgroundRotateEnabled = false;
+  let backgroundAlpineCloudsEnabled = false;
+  let backgroundAnimationMotif: BackgroundMotif = 'alpenwolken';
   let backgroundLivingFieldEnabled = false;
   let livingFieldAppearance = fieldAppearance();
   let installingUpdate = false;
@@ -605,6 +621,8 @@
       : 20);
     scribblePaperLook = draft.hydrate('scribblePaperLook', settings?.scribblePaperLook !== false);
     backgroundRotateEnabled = draft.hydrate('backgroundRotateEnabled', Boolean(settings?.backgroundRotateEnabled));
+    backgroundAlpineCloudsEnabled = draft.hydrate('backgroundAlpineCloudsEnabled', settings.backgroundAlpineCloudsEnabled === true);
+    backgroundAnimationMotif = draft.hydrate('backgroundAnimationMotif', selectedMotif(settings.backgroundAnimationMotif).id);
     if (isDesktop()) livingFieldAppearance = draft.hydrate('livingFieldAppearance', fieldAppearance(settings.backgroundLivingFieldAppearance));
     if (isDesktop()) backgroundLivingFieldEnabled = draft.hydrate('backgroundLivingFieldEnabled', settings.backgroundLivingFieldEnabled === true);
     backgroundRotateImages = draft.hydrate('backgroundRotateImages', Array.isArray((settings as any)?.backgroundRotateImages)
@@ -649,6 +667,8 @@
     draft.field('scribbleStandbySeconds', 'Notizwechsel', scribbleStandbySeconds, setScribbleStandbySeconds);
     draft.field('scribblePaperLook', 'Papieroptik', scribblePaperLook, setScribblePaperLook);
     draft.field('backgroundRotateEnabled', 'Hintergrundwechsel', backgroundRotateEnabled, setBackgroundRotateEnabled);
+    draft.field('backgroundAlpineCloudsEnabled', 'Animierter Hintergrund', backgroundAlpineCloudsEnabled, setBackgroundAlpineCloudsEnabled);
+    draft.field('backgroundAnimationMotif', 'Animiertes Motiv', backgroundAnimationMotif, setBackgroundAnimationMotif);
     if (isDesktop()) draft.field('livingFieldAppearance', 'Living Field', livingFieldAppearance, setLivingFieldAppearance);
     if (isDesktop()) draft.field('backgroundLivingFieldEnabled', 'Dashboard-Hintergrund', backgroundLivingFieldEnabled, setBackgroundLivingFieldEnabled);
     draft.field('backgroundRotateImages', 'Bilderauswahl', backgroundRotateImages, setBackgroundRotateImages);
@@ -665,7 +685,7 @@
   }
 
   $: if (localPreferencesLoaded) {
-    draft.field('weatherBannerStyle', 'Wetterbanner für Dashboard und Standby', weatherBannerStyle,
+    draft.field('weatherBannerStyle', 'Wetterbanner', weatherBannerStyle,
       value => localStorage.setItem(WEATHER_BANNER_STYLE_KEY, value));
     draft.field('dashboardBlur', 'Dashboard-Weichzeichnung', dashboardGlassBlurEnabled,
       value => localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, value ? '1' : '0'));
@@ -713,10 +733,39 @@
     }));
   }
 
-  async function refreshPersons() {
-    persons = (await listPersons()).map(item => ({
-      ...item, ...draft.hydrate(`person-${item.id}`, {name:item.name, color:item.color})
-    }));
+  function personKey(id: number, calendarId: number | null) {
+    return ['person', calendarId ?? 'local', id].join('-');
+  }
+
+  async function refreshPersons(calendarId?: number | null) {
+    const request = ++personRequest;
+    personsReady = false;
+    personError = null;
+    persons = [];
+    closePersonEditor();
+    try {
+      if (calendarId === undefined) {
+        personCalendarKnown = false;
+        const linked = await defaultFamilyCalendar();
+        if (request !== personRequest) return;
+        familyCalendarId = linked;
+        calendarId = linked;
+        personCalendarKnown = true;
+      }
+      if (calendarId !== personCalendarId) {
+        newPersonName = '';
+        personColorMenuOpen = false;
+      }
+      personCalendarId = calendarId;
+      const rows = await listPersons(calendarId);
+      if (request !== personRequest) return;
+      persons = rows.map(item => ({
+        ...item, ...draft.hydrate(personKey(item.id, personCalendarId), {name:item.name, color:item.color})
+      }));
+      personsReady = true;
+    } catch (e) {
+      if (request === personRequest) personError = e instanceof Error ? e.message : 'Personen konnten nicht geladen werden.';
+    }
   }
 
   async function refreshOutlook() {
@@ -854,10 +903,10 @@
         isSuperAdmin = false;
       }
 
+      void refreshPersons();
       await refreshSettings();
       await refreshUsers();
       await refreshTags();
-      await refreshPersons();
       await refreshOutlook();
       await refreshGoogle();
       await refreshCalendarSyncFeed();
@@ -1418,7 +1467,9 @@
   }
 
   async function doCreatePerson() {
-    if (!newPersonName.trim()) return;
+    if (!personsReady || personsBusy || !newPersonName.trim()) return;
+    const calendarId = personCalendarId;
+    personsBusy = true;
     personError = null;
     try {
       const color = String(newPersonColor).trim();
@@ -1427,13 +1478,16 @@
         return;
       }
 
-      await createPerson({ name: newPersonName.trim(), color });
+      await createPerson({ name: newPersonName.trim(), color }, calendarId);
+      if (calendarId !== personCalendarId) return;
       newPersonName = '';
       newPersonColor = 'cyan';
       personColorMenuOpen = false;
-      await refreshPersons();
-    } catch {
-      personError = 'Person konnte nicht angelegt werden.';
+      await refreshPersons(calendarId);
+    } catch (e) {
+      if (calendarId === personCalendarId) personError = e instanceof Error ? e.message : 'Person konnte nicht angelegt werden.';
+    } finally {
+      personsBusy = false;
     }
   }
 
@@ -1477,23 +1531,36 @@
     }
 
     const item = editingPerson;
-    draft.track(`person-${item.id}`, item.name, {name:item.name, color:item.color}, {name, color},
-      patch => updatePerson(item.id, patch));
+    const calendarId = personCalendarId;
+    draft.track(personKey(item.id, calendarId), item.name, {name:item.name, color:item.color}, {name, color},
+      patch => updatePerson(item.id, patch, calendarId));
     persons = persons.map(row => row.id === item.id ? {...row, name, color} : row);
     closePersonEditor();
   }
 
   async function doDeletePerson(id: number) {
+    if (!personsReady || personsBusy) return;
+    const calendarId = personCalendarId;
+    personsBusy = true;
     personError = null;
     try {
-      await deletePerson(id);
-      draft.forget(`person-${id}`);
+      await deletePerson(id, calendarId);
+      draft.forget(personKey(id, calendarId));
+      if (calendarId !== personCalendarId) return;
       if (editingPerson?.id === id) closePersonEditor();
-      await refreshPersons();
-    } catch {
-      personError = 'Person konnte nicht gelöscht werden.';
+      await refreshPersons(calendarId);
+    } catch (e) {
+      if (calendarId === personCalendarId) personError = e instanceof Error ? e.message : 'Person konnte nicht gelöscht werden.';
+    } finally {
+      personsBusy = false;
     }
   }
+
+  onMount(() => {
+    const reload = () => { if (authed) void refreshPersons(); };
+    window.addEventListener('family-calendar-changed', reload);
+    return () => { ++personRequest; window.removeEventListener('family-calendar-changed', reload); };
+  });
 
   onMount(async () => {
     // PWA install state
@@ -1517,10 +1584,10 @@
     isAdmin = !!sessionUser.isAdmin;
     isSuperAdmin = !!sessionUser.isSuperAdmin;
 
+    void refreshPersons();
     await refreshSettings();
     await refreshTags();
     await refreshUsers();
-    await refreshPersons();
     await refreshOutlook();
     await refreshGoogle();
     await refreshCalendarSyncFeed();
@@ -1549,9 +1616,9 @@
   </div>
 {/if}
 
-<div class="settings-shell min-h-screen bg-zinc-950 text-white">
+<div class="settings-shell settings-minimal min-h-screen bg-zinc-950 text-white" bind:this={settingsShellEl}>
   <SettingsSaveDock onSaved={refreshSettings} />
-  <header inert={installingUpdate} class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/95 backdrop-blur-md">
+  <header inert={installingUpdate} class="sticky top-0 z-30">
     <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
       <a class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10" href={returnUrl} data-sveltekit-preload-data="off" aria-label="Zurück" title="Zurück">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
@@ -1559,6 +1626,7 @@
       <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Einstellungen</h1>
     </div>
   </header>
+  <SettingsNav root={settingsShellEl} />
   <div class="max-w-3xl mx-auto px-4 pt-6">
 
     {#if isDesktop()}
@@ -1685,6 +1753,9 @@
       bind:newTagColor
       {tagError}
       bind:tagColorMenuOpen
+      {familyCalendarId} {personCalendarId} {personsReady} {personsBusy}
+      onPersonCalendar={id => void refreshPersons(id)}
+      retryPersons={() => void refreshPersons(personCalendarKnown ? personCalendarId : undefined)}
       {persons}
       bind:newPersonName
       bind:newPersonColor
@@ -1772,6 +1843,8 @@
       {dissolveHeosGroupByPid}
       {getHeosGroupLeaderPid}
       bind:backgroundRotateEnabled
+      bind:backgroundAlpineCloudsEnabled
+      bind:backgroundAnimationMotif
       bind:backgroundLivingFieldEnabled
       bind:livingFieldAppearance
       bind:backgroundRotateImages

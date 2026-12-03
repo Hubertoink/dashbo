@@ -1,10 +1,9 @@
-export type WeatherBannerStyle = 'landschaft' | 'urban';
+export type WeatherBannerStyle = 'landschaft' | 'urban' | 'aus';
 export const WEATHER_BANNER_STYLE_KEY = 'dashbo_weather_banner_style';
 
 export function getWeatherBannerStyle(): WeatherBannerStyle {
-  return typeof localStorage !== 'undefined' && localStorage.getItem(WEATHER_BANNER_STYLE_KEY) === 'urban'
-    ? 'urban'
-    : 'landschaft';
+  const style = typeof localStorage !== 'undefined' && localStorage.getItem(WEATHER_BANNER_STYLE_KEY);
+  return style === 'urban' || style === 'aus' ? style : 'landschaft';
 }
 
 export type WeatherImage = 'sonne' | 'bewoelkung' | 'nebel' | 'regen' | 'schnee' | 'gewitter' | 'keine-wetterdaten';

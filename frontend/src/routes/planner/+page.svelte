@@ -1978,6 +1978,7 @@
 
                     <textarea
                       class="w-full min-h-[60px] px-3 py-2 rounded-lg bg-white/10 border border-white/10 text-sm placeholder:text-white/40 resize-none"
+                      data-kb-context="task"
                       placeholder="Eine Zeile = ein ToDo"
                       bind:value={todoText}
                     ></textarea>

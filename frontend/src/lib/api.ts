@@ -1,4 +1,5 @@
 import { isDesktop, desktopRequest, uploadDesktopBackground } from './desktop';
+import type { BackgroundMotif } from './animatedBackgrounds';
 import type { FieldAppearance } from './livingField/appearance';
 import type { ClockStyle } from './clockStyle';
 import { edgeFetchJson, getEdgeBaseUrlFromStorage, getEdgeTokenFromStorage } from './edge';
@@ -555,19 +556,20 @@ export async function listPersons(webCalendarId: number | null = null): Promise<
   return api<PersonDto[]>(calendarPath('/persons', webCalendarId));
 }
 
-export async function createPerson(input: { name: string; color: string; sortOrder?: number }): Promise<PersonDto> {
-  return api<PersonDto>('/persons', { method: 'POST', body: JSON.stringify(input) });
+export async function createPerson(input: { name: string; color: string; sortOrder?: number }, webCalendarId: number | null = null): Promise<PersonDto> {
+  return api<PersonDto>(calendarPath('/persons', webCalendarId), { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function updatePerson(
   id: number,
-  patch: { name?: string; color?: string; sortOrder?: number }
+  patch: { name?: string; color?: string; sortOrder?: number },
+  webCalendarId: number | null = null
 ): Promise<PersonDto> {
-  return api<PersonDto>(`/persons/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+  return api<PersonDto>(calendarPath(`/persons/${id}`, webCalendarId), { method: 'PUT', body: JSON.stringify(patch) });
 }
 
-export async function deletePerson(id: number): Promise<void> {
-  await api<void>(`/persons/${id}`, { method: 'DELETE' });
+export async function deletePerson(id: number, webCalendarId: number | null = null): Promise<void> {
+  await api<void>(calendarPath(`/persons/${id}`, webCalendarId), { method: 'DELETE' });
 }
 
 export type WeatherDto =
@@ -722,6 +724,8 @@ export type SettingsDto = {
   recurringSuggestionsBirthdays?: boolean;
   recurringSuggestionsDismissed?: string[];
   backgroundRotateEnabled?: boolean;
+  backgroundAlpineCloudsEnabled?: boolean;
+  backgroundAnimationMotif?: BackgroundMotif;
   backgroundLivingFieldEnabled?: boolean;
   backgroundLivingFieldAppearance?: FieldAppearance | null;
   backgroundRotateImages?: string[];
@@ -794,6 +798,14 @@ export async function uploadBackground(file: File): Promise<{ filename: string; 
 
 export async function setBackgroundRotateEnabled(enabled: boolean): Promise<{ ok: true }> {
   return api<{ ok: true }>('/settings/background/rotate', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setBackgroundAlpineCloudsEnabled(enabled: boolean): Promise<{ ok: true }> {
+  return api<{ ok: true }>('/settings/background/alpine-clouds', { method: 'POST', body: JSON.stringify({ enabled }) });
+}
+
+export async function setBackgroundAnimationMotif(motif: BackgroundMotif): Promise<{ ok: true }> {
+  return api<{ ok: true }>('/settings/background/animation-motif', { method: 'POST', body: JSON.stringify({ motif }) });
 }
 
 export async function setBackgroundLivingFieldEnabled(enabled: boolean): Promise<{ ok: true }> {

@@ -22,6 +22,7 @@
   import { pushToast } from '$lib/stores/toast';
 
   export let open: boolean;
+  export let minimal = false;
   export let tone: 'light' | 'dark' = 'light';
   export let selectedDate: Date;
   export let onClose: () => void;
@@ -250,6 +251,10 @@
     return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   }
 
+  $: timedMultiDay = Boolean(eventToEdit && !eventToEdit.allDay && eventToEdit.endAt &&
+    yyyymmddLocal(new Date(eventToEdit.startAt)) !== yyyymmddLocal(new Date(eventToEdit.endAt)));
+  $: effectiveEndDate = (allDay || timedMultiDay) && endDateStr ? endDateStr : startDateStr;
+
   function yyyymmddLocal(d: Date) {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -389,11 +394,9 @@
 
       let endAtIso: string | null;
       if (allDay) {
-        const endDate = endDateStr || startDateStr;
-        endAtIso = endOfDayIso(endDate);
+        endAtIso = endOfDayIso(effectiveEndDate);
       } else if (endTime) {
-        const endDate = endDateStr || startDateStr;
-        endAtIso = toIsoFromDateStr(endDate, endTime);
+        endAtIso = toIsoFromDateStr(effectiveEndDate, endTime);
       } else {
         endAtIso = null;
       }
@@ -418,7 +421,7 @@
         const sameSchedule = scope === 'series' && eventToEdit.recurrence && allDay === eventToEdit.allDay
           && startDateStr === yyyymmddLocal(new Date(eventToEdit.startAt))
           && (allDay || startTime === hhmmFromIso(eventToEdit.startAt))
-          && (endDateStr || startDateStr) === yyyymmddLocal(new Date(eventToEdit.endAt || eventToEdit.startAt))
+          && effectiveEndDate === yyyymmddLocal(new Date(eventToEdit.endAt || eventToEdit.startAt))
           && (allDay || endTime === (eventToEdit.endAt ? hhmmFromIso(eventToEdit.endAt) : ''));
         await updateEvent(eventToEdit, {
           ...payload,
@@ -536,7 +539,7 @@
   <DeleteEventSheet error={eventError} title={eventToEdit.title} {saving} onCancel={() => showDeleteConfirm = false}
     onDelete={deleteSeries} onOccurrence={eventToEdit.recurrence?.freq ? deleteOccurrence : undefined} />
 {:else if open}
-  <SideSheet title={eventToEdit ? 'Termin bearbeiten' : 'Neuen Termin erstellen'} subtitle={eventToEdit ? '' : 'Plane deine Zeit. Ganz einfach.'} {onClose} {tone} formId="dashbo-event-edit"
+  <SideSheet title={eventToEdit ? 'Termin bearbeiten' : 'Neuen Termin erstellen'} subtitle={eventToEdit || minimal ? '' : 'Plane deine Zeit. Ganz einfach.'} {minimal} {onClose} {tone} formId="dashbo-event-edit"
     primaryLabel={saving ? 'Speichern…' : eventToEdit ? 'Speichern' : 'Termin erstellen'} disabled={!title.trim() || !calendarReady} busy={saving || todoSaving}>
     <svelte:fragment slot="headerActions">
       {#if eventToEdit}<button type="button" class="sheet-icon-button" aria-label="Termin löschen" title="Termin löschen" on:click={() => { eventError = ''; showDeleteConfirm = true; }}><SheetIcon name="trash" size={17} /></button>{/if}
@@ -544,7 +547,73 @@
     {#if eventToEdit?.recurrence?.freq}<p class="mb-4 text-sm text-emerald-200">{editScope === 'occurrence' ? 'Nur dieser Termin wird bearbeitet.' : 'Änderungen gelten für die ganze Serie.'}</p>{/if}
     <form class="sheet-form" id="dashbo-event-edit" on:submit|preventDefault={submit}>
       {#if eventError}<p class="text-sm text-red-200" role="alert">{eventError}</p>{/if}
-      <EventSheetFields bind:title bind:startDate={startDateStr} bind:endDate={endDateStr} bind:startTime bind:endTime bind:allDay bind:location bind:recurrence showRepeat={!(eventToEdit && editScope === 'occurrence')} showEndDate={Boolean(eventToEdit || endDateStr)} bind:description />
+      <EventSheetFields {minimal} bind:title bind:startDate={startDateStr} bind:endDate={endDateStr} bind:startTime bind:endTime bind:allDay bind:location bind:recurrence showRepeat={!(eventToEdit && editScope === 'occurrence')} showEndDate={timedMultiDay} bind:description />
+      <EventCalendarField event={eventToEdit} prefillCalendarId={prefill?.webCalendarId ?? null} bind:webCalendarId bind:ready={calendarReady} bind:tags bind:persons disabled={saving}
+        onTargetChange={() => { tagId = null; personIds = []; }} />
+        <!-- Person Chips -->
+        {#if persons.length > 0}
+          <div class="sm:col-span-2">
+            <div class="text-xs text-white/50 mb-2">Personen (optional)</div>
+            <div class="flex flex-wrap gap-2">
+              {#each persons as p (p.id)}
+                {@const selected = personIds.includes(p.id)}
+                {@const c = p.color as string}
+                <button
+                  type="button"
+                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 inline-flex items-center gap-2 ${
+                    isHexColor(c)
+                      ? (selected ? 'bg-white/5' : 'bg-white/5 hover:bg-white/10')
+                      : selected
+                        ? (personSelected[c as TagColorKey] ?? 'bg-white/15 border-white/20 text-white')
+                        : (personOutline[c as TagColorKey] ?? 'border-white/15 text-white/70')
+                  }`}
+                  style={personChipStyle(c, selected)}
+                  aria-pressed={selected}
+                  on:click={() => togglePerson(p.id)}
+                >
+                  <span
+                    class={`w-2.5 h-2.5 rounded-full ${
+                      isHexColor(c) ? '' : tagBg[c as TagColorKey] ?? 'bg-white/40'
+                    }`}
+                    style={isHexColor(c) ? `background-color: ${c}` : ''}
+                    aria-hidden="true"
+                  ></span>
+                  {p.name}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        <!-- Tag Selection (optional) -->
+        {#if tags.length > 0}
+          <div class="sm:col-span-2">
+            <div class="text-xs text-white/50 mb-2">Tag (optional)</div>
+            <div class="flex flex-wrap gap-2">
+              {#each tags as t (t.id)}
+                {@const selected = tagId === t.id}
+                <button
+                  type="button"
+                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 flex items-center gap-1.5 ${
+                    selected
+                      ? 'bg-white/20 border-white/40 text-white'
+                      : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
+                  }`}
+                  aria-pressed={selected} on:click={() => tagId = selected ? null : t.id}
+                >
+                  <span
+                    class={`w-2.5 h-2.5 rounded-full ${
+                      isHexColor(t.color) ? '' : tagBg[t.color as TagColorKey] ?? 'bg-white/40'
+                    }`}
+                    style={isHexColor(t.color) ? `background-color: ${t.color}` : ''}
+                  ></span>
+                  {t.name}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
         <!-- ToDos (optional) -->
         {#if todoEnabled}
           <div>
@@ -681,71 +750,6 @@
           {/if}
           </div>
         {/if}
-      <EventCalendarField event={eventToEdit} prefillCalendarId={prefill?.webCalendarId ?? null} bind:webCalendarId bind:ready={calendarReady} bind:tags bind:persons disabled={saving}
-        onTargetChange={() => { tagId = null; personIds = []; }} />
-        <!-- Person Chips -->
-        {#if persons.length > 0}
-          <div class="sm:col-span-2">
-            <div class="text-xs text-white/50 mb-2">Personen (optional)</div>
-            <div class="flex flex-wrap gap-2">
-              {#each persons as p (p.id)}
-                {@const selected = personIds.includes(p.id)}
-                {@const c = p.color as string}
-                <button
-                  type="button"
-                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 inline-flex items-center gap-2 ${
-                    isHexColor(c)
-                      ? (selected ? 'bg-white/5' : 'bg-white/5 hover:bg-white/10')
-                      : selected
-                        ? (personSelected[c as TagColorKey] ?? 'bg-white/15 border-white/20 text-white')
-                        : (personOutline[c as TagColorKey] ?? 'border-white/15 text-white/70')
-                  }`}
-                  style={personChipStyle(c, selected)}
-                  on:click={() => togglePerson(p.id)}
-                >
-                  <span
-                    class={`w-2.5 h-2.5 rounded-full ${
-                      isHexColor(c) ? '' : tagBg[c as TagColorKey] ?? 'bg-white/40'
-                    }`}
-                    style={isHexColor(c) ? `background-color: ${c}` : ''}
-                    aria-hidden="true"
-                  ></span>
-                  {p.name}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-
-        <!-- Tag Selection (optional) -->
-        {#if tags.length > 0}
-          <div class="sm:col-span-2">
-            <div class="text-xs text-white/50 mb-2">Kategorie (optional)</div>
-            <div class="flex flex-wrap gap-2">
-              {#each tags as t (t.id)}
-                {@const selected = tagId === t.id}
-                <button
-                  type="button"
-                  class={`px-3 py-1.5 rounded-control text-sm font-medium border transition active:scale-95 flex items-center gap-1.5 ${
-                    selected
-                      ? 'bg-white/20 border-white/40 text-white'
-                      : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
-                  }`}
-                  on:click={() => tagId = selected ? null : t.id}
-                >
-                  <span
-                    class={`w-2.5 h-2.5 rounded-full ${
-                      isHexColor(t.color) ? '' : tagBg[t.color as TagColorKey] ?? 'bg-white/40'
-                    }`}
-                    style={isHexColor(t.color) ? `background-color: ${t.color}` : ''}
-                  ></span>
-                  {t.name}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-
     </form>
   </SideSheet>
 {/if}

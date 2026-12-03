@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
   import SheetIcon from './SheetIcon.svelte';
 
@@ -17,6 +17,7 @@
   export let busy = false;
   export let danger = false;
   export let fitContent = false;
+  export let minimal = getContext<boolean>('minimalSheet') ?? false;
   let panel: HTMLDialogElement;
   let heading: HTMLHeadingElement;
   let startedOutside = false;
@@ -29,7 +30,7 @@
   function dismiss() { if (!busy) onClose(); }
   function leave(node: HTMLDialogElement) {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return fly(node, {x: 24, duration: reduced ? 0 : 160});
+    return fly(node, {x: minimal ? 0 : 24, y: minimal ? 12 : 0, duration: reduced ? 0 : 160});
   }
   function keepTabInPanel(e: KeyboardEvent) {
     if (e.key !== 'Tab') return;
@@ -65,7 +66,7 @@
   });
 </script>
 
-<dialog class="dashbo-sheet dashbo-dialog-glass" class:compact={fitContent} data-background-tone={tone} bind:this={panel} aria-label={title} aria-modal="true"
+<dialog class="dashbo-sheet dashbo-dialog-glass" class:compact={fitContent} class:minimal class:event-sheet={formId.includes('event')} data-background-tone={tone} bind:this={panel} aria-label={title} aria-modal="true"
   out:leave|global
   on:keydown={keepTabInPanel}
   on:cancel|preventDefault={dismiss}
@@ -103,7 +104,7 @@
     --sheet-ink: var(--dashbo-accent-ink, #133028);
     position: fixed;
     inset: auto clamp(16px,4.7vw,50px) clamp(16px,5.94vh,53px) auto;
-    width: min(454px, calc(100vw - 32px));
+    width: min(var(--sheet-width, 454px), calc(100vw - 32px));
     height: min(758px, calc(100dvh - clamp(16px,5.94vh,53px) - 16px));
     max-width: none;
     max-height: none;
@@ -116,6 +117,7 @@
   .dashbo-sheet[open] { animation: sheet-in .24s cubic-bezier(.2,.8,.25,1); }
   .dashbo-sheet::backdrop { background: rgb(6 11 22 / 24%); transition:background-color 160ms ease; }
   .dashbo-sheet:global([inert])::backdrop { background:transparent; }
+  .event-sheet { --sheet-width: 540px; }
   .sheet-layout { height: 100%; display: flex; flex-direction: column; min-width: 0; }
   header {
     display: flex;
@@ -202,5 +204,31 @@
   @media(max-width:600px) {
     .dashbo-sheet.compact {--compact-limit:calc(100dvh - var(--window-bar-height,0px) - var(--sheet-bottom,0px));border-radius:var(--dialog-radius) var(--dialog-radius) 0 0;}
   }
+  .dashbo-sheet.minimal {
+    -webkit-tap-highlight-color:rgb(255 255 255 / 6%);
+    --sheet-light:#fff;--sheet-accent:#fff;--sheet-ink:#111;color-scheme:dark;
+    inset:var(--window-bar-height,0px) 0 0;margin:auto;width:min(var(--sheet-width,460px),calc(100vw - 32px));height:fit-content;
+    max-height:min(86dvh,calc(100dvh - var(--window-bar-height,0px) - 16px));border:0;border-radius:22px;
+    background:rgb(14 15 16 / 94%);color:#fafafa;box-shadow:none;
+  }
+  .minimal[open] {animation:minimal-in .25s cubic-bezier(.2,.8,.2,1);}
+  @keyframes minimal-in {from {opacity:0;transform:translateY(12px)}}
+  .minimal::backdrop {background:#0006;backdrop-filter:blur(20px);}
+  .minimal .sheet-layout {height:auto;max-height:inherit;}
+  .minimal header {padding:24px 30px 12px;gap:12px;}
+  .minimal .sheet-symbol {display:none;}
+  .minimal h2 {font-size:12px;letter-spacing:.08em;text-transform:uppercase;line-height:1.4;color:#aaa;}
+  .minimal .sheet-actions {position:static;display:flex;align-items:center;}
+  .minimal .sheet-body {padding:4px 30px 24px;flex:0 1 auto;}
+  .minimal footer {display:flex;justify-content:space-between;align-items:center;padding:0 30px 24px;}
+  .minimal :global(.sheet-icon-button),.minimal .sheet-secondary {background:transparent;border:0;color:#bbb;}
+  .minimal .sheet-primary,.minimal .sheet-secondary {min-height:44px;font-size:15px;font-weight:500;border-radius:24px;}
+  .minimal .sheet-primary {padding-inline:22px;}
+  .minimal .sheet-primary :global(svg) {display:none;}
+  .minimal :global(.sheet-form input:not([type=checkbox]):not([type=radio]):not([type=color])),.minimal :global(.sheet-form textarea),.minimal :global(.sheet-form select) {border:0;border-bottom:1px solid #ffffff36;border-radius:0;background:transparent;}
+  .minimal :global(:focus-visible) {outline:1px solid #ffffff80;outline-offset:1px;}
+  .minimal :global(.sheet-form input:not([type=checkbox]):not([type=radio]):not([type=color]):focus),
+  .minimal :global(.sheet-form textarea:focus) {outline:none;box-shadow:none;border-bottom-color:#ffffff92;}
+  @media (forced-colors:active) { .minimal :global(:focus-visible) {outline:2px solid Highlight !important;} }
   @media(prefers-reduced-motion:reduce) { .dashbo-sheet[open] { animation:none; } .dashbo-sheet::backdrop {transition:none;} }
 </style>

@@ -9,6 +9,7 @@ const { getUserSetting, setUserSetting, getCalendarSetting, setCalendarSetting }
 const { getTodoListName } = require('../services/todoService');
 
 const settingsRouter = express.Router();
+const animationMotifSchema = z.enum(['alpenwolken', 'morgennebel', 'bahnuebergang', 'waldnebel', 'wasserfall']);
 
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
@@ -34,6 +35,8 @@ settingsRouter.get('/', requireAuth, attachUserContext, async (_req, res) => {
   const backgroundRaw = await getUserSetting({ userId, key: 'background' });
   const background = backgroundRaw && String(backgroundRaw).trim() ? backgroundRaw : null;
   const rotateEnabledRaw = await getUserSetting({ userId, key: 'background.rotate' });
+  const alpineCloudsRaw = await getUserSetting({ userId, key: 'background.alpineClouds' });
+  const animationMotif = await getUserSetting({ userId, key: 'background.animationMotif' });
   const rotateImagesRaw = await getUserSetting({ userId, key: 'background.rotateImages' });
   const weatherLocation = await getUserSetting({ userId, key: 'weather.location' });
   const holidaysEnabledRaw = await getUserSetting({ userId, key: 'holidays.enabled' });
@@ -211,6 +214,8 @@ settingsRouter.get('/', requireAuth, attachUserContext, async (_req, res) => {
     recurringSuggestionsBirthdays,
     recurringSuggestionsDismissed,
     backgroundRotateEnabled,
+    backgroundAlpineCloudsEnabled: alpineCloudsRaw === 'true',
+    backgroundAnimationMotif: animationMotifSchema.catch('alpenwolken').parse(animationMotif),
     ...(backgroundRotateImages ? { backgroundRotateImages } : {}),
     weatherLocation,
     holidaysEnabled,
@@ -336,6 +341,20 @@ settingsRouter.post('/background/rotate', requireAuth, async (req, res) => {
 
   const userId = Number(req.auth?.sub);
   await setUserSetting({ userId, key: 'background.rotate', value: parsed.data.enabled ? 'true' : 'false' });
+  return res.json({ ok: true });
+});
+
+settingsRouter.post('/background/alpine-clouds', requireAuth, async (req, res) => {
+  const parsed = z.object({ enabled: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
+  await setUserSetting({ userId: Number(req.auth.sub), key: 'background.alpineClouds', value: String(parsed.data.enabled) });
+  return res.json({ ok: true });
+});
+
+settingsRouter.post('/background/animation-motif', requireAuth, async (req, res) => {
+  const parsed = z.object({ motif: animationMotifSchema }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
+  await setUserSetting({ userId: Number(req.auth.sub), key: 'background.animationMotif', value: parsed.data.motif });
   return res.json({ ok: true });
 });
 

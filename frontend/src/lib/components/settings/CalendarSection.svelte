@@ -42,6 +42,12 @@
   export let tagError: string | null;
   export let tagColorMenuOpen: boolean;
 
+  export let familyCalendarId: number | null;
+  export let personCalendarId: number | null;
+  export let personsReady: boolean;
+  export let personsBusy: boolean;
+  export let onPersonCalendar: (id: number | null) => void;
+  export let retryPersons: () => void;
   export let persons: PersonDto[];
   export let newPersonName: string;
   export let newPersonColor: string;
@@ -198,6 +204,7 @@
     />
 
     <PersonsSection
+      {familyCalendarId} {personCalendarId} {personsReady} {personsBusy} {onPersonCalendar} {retryPersons}
       {authed}
       {persons}
       bind:newPersonName

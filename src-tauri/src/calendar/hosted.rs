@@ -518,6 +518,14 @@ fn send_edit(
         }
         _ => return Err("Ungültige Webkalender-Methode".into()),
     };
+    let row = write_response(req, token, method, series_route, expected.is_some())?;
+    if method == "DELETE" {
+        return Ok(Value::Null);
+    }
+    web_event(&row, link.remote_calendar).map_err(|_| UNCERTAIN.into())
+}
+
+fn write_response(req: RequestBuilder, token: &str, method: &str, series_route: bool, confirmed: bool) -> Result<Value> {
     // The existing server has no idempotency key and may commit before its reply
     // arrives. Never replay a mutation or replace it with a local write.
     let response = req.bearer_auth(token).send().map_err(|_| UNCERTAIN)?;
@@ -532,7 +540,7 @@ fn send_edit(
         return Err("Der Familien-Webkalender benötigt für diese Serienregel ein Serverupdate. Die Serie wurde nicht angelegt.".into());
     }
     if !status.is_success() {
-        if status.as_u16() == 409 && expected.is_some() {
+        if status.as_u16() == 409 && confirmed {
             return Err("Der Termin wurde inzwischen geändert. Bitte erneut auswählen.".into());
         }
         return Err(format!(
@@ -544,8 +552,7 @@ fn send_edit(
     if method == "DELETE" {
         return Ok(Value::Null);
     }
-    let row: Value = response.json().map_err(|_| UNCERTAIN)?;
-    web_event(&row, link.remote_calendar).map_err(|_| UNCERTAIN.into())
+    response.json().map_err(|_| UNCERTAIN.into())
 }
 struct CalendarRequest<'a> {
     method: &'a str,
@@ -580,12 +587,12 @@ fn use_web_calendar(
         return Err("Webkalender hat sich geändert. Formular erneut öffnen.".into());
     }
     let id = match (method, tail) {
-        ("POST", ["events"]) | ("GET", ["tags" | "persons"]) => None,
-        ("PUT" | "DELETE", ["events", raw]) => Some(
+        ("POST", ["events" | "persons"]) | ("GET", ["tags" | "persons"]) => None,
+        ("PUT" | "DELETE", ["events" | "persons", raw]) => Some(
             raw.parse::<i64>()
                 .ok()
                 .filter(|v| *v > 0)
-                .ok_or("Ungültige Webtermin-ID")?,
+                .ok_or("Ungültige Kalender-ID")?,
         ),
         _ => return Err("Unbekannter Webkalender-Aufruf".into()),
     };
@@ -603,7 +610,21 @@ fn use_web_calendar(
             }
             return Ok(rows);
         }
-        let result = send_edit(hub, &token, &link, method, id, query, body);
+        let result = if tail[0] == "persons" {
+            let url = match id {
+                Some(id) => format!("{}/persons/{id}", hub.base),
+                None => format!("{}/persons", hub.base),
+            };
+            let req = match method {
+                "POST" => hub.http.post(url).json(body),
+                "PUT" => hub.http.put(url).json(body),
+                "DELETE" => hub.http.delete(url),
+                _ => return Err("Ungültige Methode für Personen".into()),
+            };
+            write_response(req, &token, method, false, false)
+        } else {
+            send_edit(hub, &token, &link, method, id, query, body)
+        };
         invalidate(db, link.remote_calendar).map_err(|_| UNCERTAIN)?;
         result
     })();
@@ -651,7 +672,7 @@ pub(super) fn handle(
     body: &Value,
 ) -> Result<Value> {
     match (method, tail) {
-        ("POST" | "PUT" | "DELETE", ["events", ..]) | ("GET", ["tags" | "persons"]) => {
+        ("POST" | "PUT" | "DELETE", ["events" | "persons", ..]) | ("GET", ["tags" | "persons"]) => {
             use_web_calendar(
                 db,
                 profile,

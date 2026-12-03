@@ -528,15 +528,15 @@
       </div>
 
       <fieldset>
-        <legend class="mb-2 text-sm text-white/80">Wetterbanner für Dashboard und Standby</legend>
-        <div class="grid max-w-sm grid-cols-2 gap-2">
-          {#each ['landschaft', 'urban'] as style}
+        <legend class="mb-2 text-sm text-white/80">Wetterbanner</legend>
+        <div class="grid max-w-sm grid-cols-3 gap-2">
+          {#each ['landschaft', 'urban', 'aus'] as style}
             <label class="cursor-pointer">
               <input type="radio" name="weather-banner-style" value={style} bind:group={weatherBannerStyle} class="peer sr-only" />
               <span class="relative flex h-12 items-end overflow-hidden rounded-lg border-2 border-transparent bg-black px-2 py-1 text-sm font-medium text-white peer-checked:border-white peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
-                <img src={`/wetterbanner/${style}/sonne.webp`} alt="" class="absolute inset-0 h-full w-full object-cover" />
+                {#if style !== 'aus'}<img src={`/wetterbanner/${style}/sonne.webp`} alt="" class="absolute inset-0 h-full w-full object-cover" />{/if}
                 <span class="absolute inset-0 bg-gradient-to-t from-black/85 to-transparent"></span>
-                <span class="relative">{style === 'urban' ? 'Urban' : 'Landschaft'}</span>
+                <span class="relative">{style === 'aus' ? 'Aus' : style === 'urban' ? 'Urban' : 'Landschaft'}</span>
               </span>
             </label>
           {/each}
@@ -811,7 +811,7 @@
           </div>
           <button
             type="button"
-            class="relative h-6 w-11 rounded-full transition-colors duration-200 {scribblePaperLook
+            class="relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 {scribblePaperLook
               ? 'dashbo-switch-on'
               : 'bg-white/20'} disabled:opacity-50"
             on:click={() => {

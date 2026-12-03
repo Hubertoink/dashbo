@@ -299,6 +299,12 @@ fn web_writes_use_the_confirmed_family_and_never_repeat_an_uncertain_create() {
                 value: json!([{"id":8,"name":"Anne"}]),
             },
             me(),
+            Reply {path: "POST /persons ", code: 201, value: json!({"id":12,"name":"Anne"})},
+            me(),
+            Reply {path: "PUT /persons/12 ", code: 200, value: json!({"id":12,"name":"Anna"})},
+            me(),
+            Reply {path: "DELETE /persons/12 ", code: 204, value: Value::Null},
+            me(),
             Reply {
                 path: "POST /events ",
                 code: 201,
@@ -366,6 +372,11 @@ fn web_writes_use_the_confirmed_family_and_never_repeat_an_uncertain_create() {
         call("GET", &["persons"], &target, &Value::Null).unwrap()[0]["id"],
         8
     );
+    let person = json!({"name":"Anne","color":"rose"});
+    assert!(call("POST", &["persons"], &wrong, &person).is_err());
+    assert_eq!(call("POST", &["persons"], &target, &person).unwrap()["id"], 12);
+    assert_eq!(call("PUT", &["persons","12"], &target, &json!({"name":"Anna"})).unwrap()["name"], "Anna");
+    assert!(call("DELETE", &["persons","12"], &target, &Value::Null).unwrap().is_null());
     let body = json!({"title":"Familie","startAt":"2026-03-26T14:00:00Z","personIds":[8]});
     let created = call("POST", &["events"], &target, &body).unwrap();
     assert_eq!(

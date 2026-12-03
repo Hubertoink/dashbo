@@ -39,7 +39,6 @@
   export let active = false;
   export let selectedDay: string;
   export let profileId: string;
-  export let onActivity: () => void;
   let phase: VoicePhase = 'ready';
   let context: Turn[] = [];
   let offered: OfferedMusic | null = null;
@@ -160,7 +159,6 @@
     toastText = !calendarPrompt && line.length > 200 ? line.slice(0, 197).replace(/\s+\S*$/, '') + '…' : line;
     toastVariant = variant;
     toastAudioFailed = false;
-    onActivity();
     if (!holdForSpeech) dismissToastLater();
     return toastText;
   }
@@ -312,7 +310,6 @@
     source.onended = () => {
       if (current !== revision || output !== source) return;
       source.disconnect(); allowOutputToDrain(); output = null; stopMeter();
-      onActivity();
       if (question && awaitingReply && sameConversation() && openedQuestions.size < maxAutomaticReplies && !openedQuestions.has(text)) {
         openedQuestions.add(text);
         void start(true);
@@ -618,7 +615,6 @@
       // The endpoint attaches immediately, before any async UI/config work.
       void monitorInput(capture.context, capture.source, current);
       measure(capture.source, false);
-      onActivity();
     } catch { discardRecording('Die Mikrofonaufnahme konnte nicht gestartet werden.'); }
   }
   function startEncodedRecording(audio: MediaStream, current: number): MediaRecorder | null {
@@ -779,7 +775,6 @@
     else notify(message, 'info');
   }
   function toggle() {
-    onActivity();
     if (phase === 'listening') finishRecording();
     else if (phase === 'starting' || phase === 'processing') cancel();
     else if (phase !== 'acting') void start();
@@ -851,9 +846,9 @@
 </div>
 
 <style>
-  .voice-status { position: fixed; left: 50%; bottom: max(24px,env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(440px, 72vw); z-index: 210; pointer-events: none; }
-  .voice-status p { margin: 0; padding: 10px 16px; border: 1px solid #ffffff36; border-radius: 12px; color: #f5f5f5; box-shadow: 0 5px 20px #0005; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
-  .voice-status p[data-voice-toast=error] { border-color: #efb4b17a; }
-  .voice-status small { display: block; margin-top: 3px; color: #dec9c9; }
+  .voice-status { position: fixed; left: 50%; bottom: calc(max(12px,env(safe-area-inset-bottom)) + 88px); transform: translateX(-50%); width: max-content; max-width: min(440px, 88vw); z-index: 210; pointer-events: none; }
+  .voice-status p { margin: 0; padding: 12px 18px; border: 0; border-radius: 16px; color: #f5f5f5; box-shadow: 0 10px 32px #0006; font-size: 14px; font-weight: 300; line-height: 1.4; overflow-wrap: anywhere; }
+  .voice-status p[data-voice-toast=error] { box-shadow: inset 2px 0 0 #ff8a8a, 0 10px 32px #0006; }
+  .voice-status small { display: block; margin-top: 3px; color: #ffffffa0; }
   @media (max-width: 720px) { .voice-status { left: max(12px,env(safe-area-inset-left)); transform: none; max-width: calc(100vw - 172px); } }
 </style>

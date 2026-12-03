@@ -534,7 +534,7 @@
     <button class="agenda-toggle" bind:this={actionToggle} type="button" aria-controls="day-agenda-actions"
       aria-expanded={actionsExpanded} aria-disabled={allowVoice && voiceActive}
       aria-label={actionsExpanded ? 'Agenda-Aktionen ausblenden' : 'Agenda-Aktionen einblenden'}
-      on:click|stopPropagation={toggleActions}><Ellipsis size={23}/></button>
+      on:click|stopPropagation={toggleActions}><span><Ellipsis size={18}/></span></button>
   </header>
   <div class="agenda-list hover-scroll">
     {#each dayHolidays as h (h.date + h.title)}
@@ -574,9 +574,11 @@
     role="group" aria-label="Agenda-Aktionen" aria-hidden={!actionsExpanded} inert={!actionsExpanded}
     bind:this={actionGroup} on:focusin={() => actionsFocused = true}
     on:focusout={(event) => actionsFocused = event.relatedTarget instanceof Node && actionGroup.contains(event.relatedTarget)}>
-    <button type="button" aria-label="Suche" title="Termine und Aufgaben suchen" on:click|stopPropagation={openSearch}><Search size={22}/></button>
-    <button type="button" class="dashbo-primary" aria-label="Neuen Termin" title="Neuen Termin" on:click|stopPropagation={open}><Plus size={24}/></button>
-    {#if allowVoice}<div bind:this={voiceAnchor}></div>{/if}
+    <div class="action-stack">
+      <button type="button" aria-label="Suche" title="Termine und Aufgaben suchen" on:click|stopPropagation={openSearch}><Search size={22}/></button>
+      <button type="button" class="dashbo-primary" aria-label="Neuen Termin" title="Neuen Termin" on:click|stopPropagation={open}><Plus size={24}/></button>
+      {#if allowVoice}<div bind:this={voiceAnchor}></div>{/if}
+    </div>
   </div>
 </div>
 
@@ -613,7 +615,7 @@
 {/if}
 
 <style>
-  .agenda {min-height:0;display:grid;grid-template:auto minmax(0,1fr) / minmax(0,1fr);position:relative;}
+  .agenda {min-height:0;display:grid;grid-template:auto minmax(0,1fr) / minmax(0,1fr) 0px;column-gap:0;position:relative;}
   .agenda.actions-open {grid-template-columns:minmax(0,1fr) 60px;column-gap:12px;}
   header {grid-area:1/1;display:flex;align-items:center;gap:8px;min-width:0;}
   .agenda-title {display:flex;align-items:baseline;gap:9px;min-width:0;flex:1;flex-wrap:wrap;}
@@ -621,12 +623,18 @@
   .today-label {font-size:.76rem;font-weight:650;color:var(--hub-highlight);}
   .count,.when,.empty,.entry small {font-size:.8rem;color:var(--hub-muted);font-weight:450;}
   .agenda-toggle,.agenda-actions button,.dismiss {display:grid;place-items:center;min-width:60px;min-height:60px;border-radius:12px;}
-  .agenda-toggle:hover,.agenda-toggle[aria-expanded=true],.agenda-actions button:not(.dashbo-primary) {background:var(--hub-hover);}
-  .agenda-actions {display:none;}
-  .agenda-actions[data-expanded=true] {grid-area:1/2 / 3/3;align-self:center;display:grid;justify-items:center;gap:4px;}
+  .agenda-toggle span {display:grid;place-items:center;width:40px;height:40px;border-radius:10px;}
+  .agenda-toggle:focus-visible {outline:none;}
+  .agenda-toggle:focus-visible span {outline:2px solid var(--hub-highlight);outline-offset:2px;}
+  .agenda-toggle:hover span,.agenda-toggle[aria-expanded=true] span,.agenda-actions button:not(.dashbo-primary) {background:var(--hub-hover);}
+  .agenda-actions {grid-area:1/2 / 3/3;place-self:center end;width:60px;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;}
+  .agenda-actions[data-expanded=true] {grid-template-rows:1fr;opacity:1;visibility:visible;}
+  .action-stack {min-height:0;overflow:clip;overflow-clip-margin:5px;display:grid;align-content:center;justify-items:center;gap:4px;}
   @media (prefers-reduced-motion:no-preference) {
-    .agenda-actions[data-expanded=true] {transition:opacity 160ms ease;}
-    @starting-style { .agenda-actions[data-expanded=true] {opacity:0;} }
+    .agenda {--agenda-motion:220ms cubic-bezier(.2,.7,.25,1);transition:grid-template-columns var(--agenda-motion),column-gap var(--agenda-motion);}
+    .agenda-actions {transform:translateX(6px);transition:grid-template-rows var(--agenda-motion),transform var(--agenda-motion),opacity 160ms ease,visibility 0s 220ms;}
+    .agenda-actions[data-expanded=true] {transform:none;transition-delay:0s;}
+    .agenda-toggle span {transition:background-color 160ms ease;}
   }
   .agenda-actions :global(.voice-anchor),.agenda-actions :global(.surface:not(.floating)) {width:60px;height:60px;}
   .agenda-list {grid-area:2/1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin;scrollbar-gutter:auto;}
