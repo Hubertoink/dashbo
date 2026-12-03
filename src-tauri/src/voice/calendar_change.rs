@@ -430,7 +430,7 @@ pub(super) fn ground(
     selected: Option<NaiveDate>,
 ) -> Value {
     let Some(change) = change else {
-        return question("unclear");
+        return super::no_command();
     };
     if let Some(plan) = change.direct(today, selected) {
         return plan;
@@ -657,7 +657,10 @@ mod tests {
             "Entferne die Crate Lesestunde.",
             "Die Lesestunde wurde verschoben.",
         ] {
-            assert_eq!(run(utterance, model("Lesestunde")), question("unclear"));
+            assert_eq!(
+                run(utterance, model("Lesestunde")),
+                super::super::no_command()
+            );
         }
     }
 }

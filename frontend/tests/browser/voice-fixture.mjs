@@ -47,7 +47,8 @@ export async function openFixture() {
     };
     window.isTauri = true;
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener(){}};
-    window.__TAURI_INTERNALS__ = {metadata:{currentWindow:{label:'main'}},transformCallback:()=>0,invoke:async(_,{path,method,body}={}) => {
+    window.__TAURI_INTERNALS__ = {metadata:{currentWindow:{label:'main'}},transformCallback:()=>0,invoke:async(command,{path,method,body}={}) => {
+      if (command === 'plugin:window|is_fullscreen' || command === 'plugin:window|is_maximized') return false;
       if (!path) return {};
       if (path === '/auth/me') return {id:4,isAdmin:true,calendarId:1,email:'fixture@example.invalid',name:'Test'};
       if (path === '/desktop/voice/config') return {configured:true};

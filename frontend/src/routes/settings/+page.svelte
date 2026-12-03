@@ -261,6 +261,7 @@
   let backgroundRotateEnabled = false;
   let backgroundLivingFieldEnabled = false;
   let livingFieldAppearance = fieldAppearance();
+  let installingUpdate = false;
 
   let backgroundRotateImages: string[] = [];
 
@@ -664,7 +665,7 @@
   }
 
   $: if (localPreferencesLoaded) {
-    draft.field('weatherBannerStyle', 'Wetterbanner im Standby', weatherBannerStyle,
+    draft.field('weatherBannerStyle', 'Wetterbanner für Dashboard und Standby', weatherBannerStyle,
       value => localStorage.setItem(WEATHER_BANNER_STYLE_KEY, value));
     draft.field('dashboardBlur', 'Dashboard-Weichzeichnung', dashboardGlassBlurEnabled,
       value => localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, value ? '1' : '0'));
@@ -1550,20 +1551,20 @@
 
 <div class="settings-shell min-h-screen bg-zinc-950 text-white">
   <SettingsSaveDock onSaved={refreshSettings} />
-  <header class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/95 backdrop-blur-md">
+  <header inert={installingUpdate} class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/95 backdrop-blur-md">
     <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-      <a class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10" href={returnUrl} aria-label="Zurück" title="Zurück">
+      <a class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10" href={returnUrl} data-sveltekit-preload-data="off" aria-label="Zurück" title="Zurück">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
       </a>
       <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Einstellungen</h1>
     </div>
   </header>
-  <div class="max-w-3xl mx-auto px-4 py-6">
+  <div class="max-w-3xl mx-auto px-4 pt-6">
 
     {#if isDesktop()}
-      <DesktopProfiles {me} />
-      <DesktopUpdateSettings />
-      {#if me}{#key me.id}<VoiceSettings profileId={String(me.id)} />{/key}{/if}
+      <div inert={installingUpdate}><DesktopProfiles {me} /></div>
+      <DesktopUpdateSettings bind:installing={installingUpdate} />
+      {#if me}{#key me.id}<div inert={installingUpdate}><VoiceSettings profileId={String(me.id)} /></div>{/key}{/if}
     {:else}
     <AccountSection
       {authed}
@@ -1641,6 +1642,8 @@
     </section>
 
     {/if}
+  </div>
+  <div inert={installingUpdate} class="max-w-3xl mx-auto px-4 pb-6">
     {#if showFirstRunWizard && !isDesktop()}
       <FirstRunSection
         {isAdmin}

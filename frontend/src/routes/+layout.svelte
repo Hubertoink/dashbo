@@ -7,7 +7,8 @@
   import { initPwaInstallListeners } from '$lib/pwaInstall';
   import { initAccent } from '$lib/accent';
   import { initTouchKeyboard } from '$lib/keyboard/controller';
-  import { initWindowsCaption } from '$lib/windowsCaption';
+  import { initWindowsCaption, isWindowsDesktop } from '$lib/windowsCaption';
+  import WindowTitleBar from '$lib/components/WindowTitleBar.svelte';
   import KeyboardMedia from '$lib/components/KeyboardMedia.svelte';
 
   onMount(initAccent);
@@ -29,6 +30,7 @@
 
 {#if !isDesktop()}<MusicPlayerHost />{/if}
 <svelte:head><title>Dashbohub</title></svelte:head>
+{#if isWindowsDesktop()}<WindowTitleBar />{/if}
 <ToastHost />
 <KeyboardMedia />
 <slot />

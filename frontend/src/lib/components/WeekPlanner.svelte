@@ -12,7 +12,7 @@
   } from '$lib/api';
   import { formatGermanShortDate, sameDay } from '$lib/date';
   import { pushToast } from '$lib/stores/toast';
-  import { preferredTaskSource, plannerTaskDate, taskSources, taskProviderWarning, SUPER_PRODUCTIVITY_ID } from '$lib/taskSources';
+  import { preferredTaskSource, plannerTaskDate, taskSources, taskProviderWarning } from '$lib/taskSources';
   import { isDesktop } from '$lib/desktop';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
@@ -636,6 +636,7 @@
 
   // ToDos
   let todoLoaded = false;
+  let todoLoadId = 0;
   let todoItems: TodoItemDto[] = [];
   let taskConnections: { id: number; label: string; color?: string }[] = [];
   let taskWarning = '';
@@ -662,8 +663,10 @@
 
   async function loadTodos() {
     if (!todoEnabled) return;
+    const requestId = ++todoLoadId;
     try {
       const r = await fetchTodos();
+      if (requestId !== todoLoadId) return;
       todoListName = r.listName;
       todoListNames = Array.isArray(r.listNames) ? r.listNames : [];
       todoItems = Array.isArray(r.items) ? r.items : [];
@@ -672,10 +675,15 @@
         taskConnections = (await taskSources(r)).map(c => ({ id: c.id, label: c.displayName || 'Super Productivity', color: c.color, preferred: c.preferred }));
       }
     } catch (e) {
-      taskWarning = e instanceof Error ? e.message : 'Aufgaben konnten nicht geladen werden.';
+      if (requestId === todoLoadId) taskWarning = e instanceof Error ? e.message : 'Aufgaben konnten nicht geladen werden.';
     } finally {
-      todoLoaded = true;
+      if (requestId === todoLoadId) todoLoaded = true;
     }
+  }
+
+  function refreshAfterTodoChange() {
+    window.dispatchEvent(new Event('todos-changed'));
+    return loadTodos();
   }
 
   $: if (todoEnabled && !todoLoaded) {
@@ -731,7 +739,7 @@
         taskId: item.taskId,
         completed: newCompleted
       });
-      await loadTodos();
+      await refreshAfterTodoChange();
       if (newCompleted) pushToast('ToDo erledigt', 'success');
     } catch (e) {
       await loadTodos();
@@ -743,26 +751,19 @@
     todoData: { connectionId: number; listId: string; taskId: string; title: string },
     targetDate: Date
   ) {
-    const change = todoData.connectionId === SUPER_PRODUCTIVITY_ID
-      ? { startAt: isoNoonLocal(targetDate) } : { dueAt: isoNoonLocal(targetDate) };
-
-    // Optimistic update: move from inbox to day
-    todoItems = todoItems.map((t) =>
-      t.connectionId === todoData.connectionId &&
-      t.listId === todoData.listId &&
-      t.taskId === todoData.taskId
-        ? { ...t, ...change }
-        : t
-    );
-
+    const dueAt = isoNoonLocal(targetDate);
     try {
       await updateTodo({
         connectionId: todoData.connectionId,
         listId: todoData.listId,
         taskId: todoData.taskId,
-        ...change
+        dueAt
       });
-      await loadTodos();
+      todoItems = todoItems.map(t =>
+        t.connectionId === todoData.connectionId && t.listId === todoData.listId && t.taskId === todoData.taskId
+          ? { ...t, dueAt } : t
+      );
+      await refreshAfterTodoChange();
     } catch (e) {
       await loadTodos();
       pushToast(e instanceof Error ? e.message : 'Aufgabe konnte nicht verschoben werden.', 'error');
@@ -1051,7 +1052,7 @@
   open={todoModalOpen}
   {tone}
   onClose={closeTodoModal}
-  onSaved={() => loadTodos()}
+  onSaved={refreshAfterTodoChange}
   mode={todoModalItem ? 'edit' : 'create'}
   item={todoModalItem}
   listNames={todoListNames && todoListNames.length > 0 ? todoListNames : [todoListName]}

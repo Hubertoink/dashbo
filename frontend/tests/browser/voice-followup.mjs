@@ -7,15 +7,32 @@ const {page,errors,startRecording,button,wait,question,completed,change,speech} 
 try {
   async function begin(actions, options) {
     await startRecording(actions, options);
+    const mic = button('Aufnahme beenden');
+    assert.equal((await mic.innerText()).trim(),'');
+    if (options?.autoSend !== false) {
+      const ring = await mic.locator('.pause-ring').boundingBox(), wave = await mic.locator('.wave').boundingBox();
+      assert.ok(ring.x + ring.width <= wave.x && Math.abs(ring.y + ring.height/2 - wave.y - wave.height/2) < 2);
+      assert.ok((await mic.boundingBox()).height <= 50);
+    }
     await page.waitForTimeout(150);
     await button('Aufnahme beenden').click();
   }
   await begin([question]);
   await button('Antwort senden').waitFor();
   assert.ok(await page.evaluate(()=>qa.captures[1]-qa.speechTimes[0]>=470),'opened before playback and output drain completed');
-  await page.getByText('Ich habe keine Sprache gehört.').waitFor();await button('Antwort sprechen').waitFor();
+  await page.getByText('Keine Sprache erkannt.').waitFor();
   assert.deepEqual(await page.evaluate(()=>[qa.live(),qa.commands.length,qa.captures.length]),[0,1,2]);
-  await button('Schließen').click();
+  assert.equal(await page.locator('[data-voice-response]').count(),0);
+
+  const noCommand = {name:'no_command',args:{}};
+  await begin([noCommand]);
+  await page.getByText('Kein Sprachauftrag erkannt.').waitFor();
+  assert.deepEqual(await page.evaluate(()=>[qa.live(),qa.captures.length,qa.speechTimes.length]),[0,1,0]);
+
+  await begin([question,noCommand]);
+  await button('Antwort senden').click();
+  await page.getByText('Kein Sprachauftrag erkannt.').waitFor();
+  assert.deepEqual(await page.evaluate(()=>[qa.live(),qa.captures.length,qa.speechTimes.length]),[0,2,1]);
 
   await begin([change]);
   await button('Antwort senden').waitFor();await button('Nein').click();
@@ -24,9 +41,21 @@ try {
 
   await begin([question,question]);
   await button('Antwort senden').waitFor();await page.waitForTimeout(150);await button('Antwort senden').click();
-  await wait(()=>qa.speechTimes.length===2);await button('Antwort sprechen').waitFor();
+  await page.getByText('Kein Sprachauftrag erkannt.').waitFor();
+  assert.equal(await page.evaluate(()=>qa.speechTimes.length),1);
   await page.waitForTimeout(650);assert.equal(await page.evaluate(()=>qa.captures.length),2,'same unresolved question reopened');
   await page.keyboard.press('Escape');
+
+  const details = ['Welcher Tag?', 'Welche Uhrzeit?', 'Welche Person?', 'Welche Kategorie?']
+    .map(question => ({name:'clarify',args:{question}}));
+  await begin(details);
+  for (let turn = 0; turn < 3; turn++) {
+    await button('Antwort senden').waitFor();
+    await page.waitForTimeout(150);
+    await button('Antwort senden').click();
+  }
+  await page.locator('[data-voice-response] [data-voice-phase=ready]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>[qa.captures.length,qa.live(),qa.commands.length]),[4,0,4]);
 
   await begin([completed]);await wait(()=>qa.speechTimes.length===1);await page.waitForTimeout(750);
   assert.equal(await page.evaluate(()=>qa.captures.length),1,'normal statement reopened');

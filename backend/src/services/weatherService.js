@@ -212,6 +212,7 @@ async function getWeather({ userId }) {
   const value = {
     ok: true,
     temp: typeof temp === 'number' ? temp : null,
+    code,
     description: desc ?? 'Wetter',
     icon: null,
     city: cityHint ?? (locationTrimmed || null),

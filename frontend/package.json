@@ -1,7 +1,7 @@
 {
   "name": "dashbo-frontend",
   "private": true,
-  "version": "0.2.19",
+  "version": "0.2.20",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@js-temporal/polyfill": "^0.5.1",
+    "@lucide/svelte": "^1.87.0",
     "@ricky0123/vad-web": "0.0.31",
     "@tauri-apps/api": "^2.13.0",
     "onnxruntime-web": "1.22.0",

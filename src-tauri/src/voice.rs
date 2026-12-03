@@ -68,14 +68,26 @@ const CLARIFICATIONS: &[(&str, &str)] = &[
     ("music_crate", "Welche Crate meinst du?"),
     ("light_action", "Wie soll ich das Licht einstellen?"),
     ("multiple", "Welchen Auftrag soll ich zuerst ausführen?"),
-    (
-        "unsupported",
-        "Möchtest du eine Aufgabe oder Notiz anlegen, den Kalender nutzen, Musik abspielen oder das Licht steuern?",
-    ),
-    ("unclear", "Was möchtest du tun?"),
 ];
 
-fn tools(catalog: &Value) -> Value {
+fn no_command() -> Value {
+    json!({"name":"no_command","args":{}})
+}
+
+fn no_command_tool() -> Value {
+    tool("no_command", "Beende den Dialog bei Geräuschen, unverständlichen Silben, beiläufiger Sprache oder fehlender Absicht. Auch bei einer unverständlichen Antwort auf eine frühere Rückfrage. Erfinde keinen Auftrag. Nur bei einem erkennbaren Auftrag mit fehlendem Detail nachfragen.", json!({}))
+}
+
+fn has_speech_content(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        !matches!(
+            word.to_lowercase().as_str(),
+            "" | "äh" | "ähm" | "öh" | "öhm" | "hm" | "hmm" | "ähhh"
+        )
+    })
+}
+
+fn tools(catalog: &Value) -> Vec<Value> {
     let string = json!({"type":"string"});
     let optional = json!({"type":["string","null"]});
     let date_reference = json!({"type":["string","null"],"description":"Vollständiger wörtlicher Datumsausdruck aus der aktuellen Äußerung, inklusive Wochenbezug (z. B. „am Freitag“, „Freitag nächste Woche“, „an diesem Tag“). Bei mehreren oder nur früher genannten Datumsangaben null."});
@@ -91,7 +103,7 @@ fn tools(catalog: &Value) -> Value {
     if catalog["categories"].is_array() {
         add_choices(&mut category, &categories, true);
     }
-    json!([
+    vec![
         tool("read_calendar_day","Alle Termine an einem bestimmten lokalen Kalendertag lesen.",json!({"date":string,"dateReference":date_reference})),
         tool("create_calendar_event","Einen gewünschten Termin im Familienkalender anlegen. Datum YYYY-MM-DD und Zeit HH:mm, bei ganztägig time=null. Bei „Zahnarzt für <Name>“ lautet der Titel „Zahnarzt“. Weise die genannte Person über personNames in der eindeutigen Schreibweise des Kalenders zu. Wähle eine genannte oder eindeutig passende vorhandene Kategorie (z. B. Gesundheit bei einem Arzttermin), sonst null. Bei unbekannter ausdrücklich genannter Kategorie oder nicht eindeutig zuordenbarer Person nachfragen.",json!({
             "title":string,"date":string,"dateReference":date_reference,"time":optional,"endTime":optional,"allDay":{"type":"boolean"},
@@ -120,7 +132,7 @@ fn tools(catalog: &Value) -> Value {
         })),
         tool("create_todo", "Eine ausdrücklich gewünschte Aufgabe auf der Standard-Aufgabenliste anlegen. „Leg für mich ein To-do an, dass ich den Müll rausbringen muss“ ergibt den Titel „Müll rausbringen“. Genannte Details wie Zeiten im Titel bewahren. Es genügt ein Titel. Fehlt der Inhalt, mit todo_title nachfragen.", json!({"title":string})),
         tool("create_note", "Eine ausdrücklich gewünschte Textnotiz im Notizen-Widget speichern. Bei „Mach für mich eine Notiz: Müll rausbringen“ ist der Text „Müll rausbringen“. Den diktierten Inhalt ohne die einleitende Bitte vollständig bewahren. Handlungen im Notiztext gehören zum Text. Bei fehlendem Inhalt mit note_text nachfragen.", json!({"text":string}))
-    ])
+    ]
 }
 
 fn add_choices(schema: &mut Value, names: &[&str], nullable: bool) {
@@ -173,6 +185,8 @@ fn action(response: &Value) -> Result<Value> {
                 | "create_todo"
                 | "create_note"
                 | "clarify"
+                | "no_command"
+                | "accept_dictation"
         )
     {
         return Err("Keine eindeutige unterstützte Aktion erkannt.".into());
@@ -188,11 +202,9 @@ fn action(response: &Value) -> Result<Value> {
     };
     if name == "clarify" || missing_content.is_some() {
         let reason = missing_content.or_else(|| args["reason"].as_str());
-        let question = CLARIFICATIONS
-            .iter()
-            .find(|(key, _)| reason == Some(key))
-            .map(|(_, question)| *question)
-            .unwrap_or("Was möchtest du tun?");
+        let Some((_, question)) = CLARIFICATIONS.iter().find(|(key, _)| reason == Some(key)) else {
+            return Ok(no_command());
+        };
         return Ok(json!({"name":"clarify","args":{"question":question}}));
     }
     Ok(json!({"name":name,"args":args}))
@@ -272,8 +284,10 @@ fn transcribe(client: &Client, base: &str, key: &str, body: &Value) -> Result<St
             )
             .send()?,
     )?;
-    Ok(required(&transcription, "text")
-        .map_err(|_| "Keine Sprache erkannt.")?
+    Ok(transcription["text"]
+        .as_str()
+        .ok_or("Ungültige Transkriptionsantwort.")?
+        .trim()
         .to_owned())
 }
 
@@ -408,9 +422,24 @@ fn dictated_reply(context: &Value, transcript: &str) -> Option<Value> {
         "abbrechen" | "abbruch" | "stopp" | "vergiss es" | "nein" | "nein danke" => {
             json!({"name":"cancel_dictation","args":{}})
         }
-        "" | "ja" | "ja bitte" => json!({"name":"clarify","args":{"question":question}}),
+        "" | "ja" | "ja bitte" => no_command(),
         _ => json!({"name":name,"args":{(field):transcript.trim()}}),
     })
+}
+
+fn select_action(
+    client: &Client,
+    base: &str,
+    key: &str,
+    instructions: &str,
+    input: Vec<Value>,
+    mut choices: Vec<Value>,
+) -> Result<Value> {
+    choices.push(no_command_tool());
+    let response = decoded(client.post(format!("{base}/responses")).bearer_auth(key)
+        .json(&json!({"model":"gpt-5.4-mini","store":false,"instructions":instructions,"input":input,
+            "tools":choices,"tool_choice":"required","parallel_tool_calls":false,"max_output_tokens":400})).send()?)?;
+    action(&response)
 }
 
 fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Value> {
@@ -423,6 +452,10 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
             &transcription
         }
     };
+    let no_match = || json!({"transcript":transcript,"action":no_command()});
+    if !has_speech_content(transcript) {
+        return Ok(no_match());
+    }
     let now = chrono::Local::now();
     let today = now.date_naive();
     let selected = dates::selected(body);
@@ -432,6 +465,16 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
         );
     }
     if let Some(action) = dictated_reply(&body["context"], transcript) {
+        if matches!(action["name"].as_str(), Some("create_note" | "create_todo")) {
+            // Validate intelligibility only. Keep the actual dictated text verbatim.
+            let verdict = select_action(client, base, key,
+                "Der Nutzer diktiert den Inhalt einer angeforderten Notiz oder Aufgabe. Auch einzelne Namen, Zahlen und kurze Sätze sind gültig. Bei sinnlosem Kauderwelsch oder Hintergrundgeräuschen wähle no_command.",
+                vec![json!({"role":"user","content":transcript})],
+                vec![tool("accept_dictation", "Verständlichen diktierten Inhalt unverändert übernehmen.", json!({}))])?;
+            if verdict["name"] != "accept_dictation" {
+                return Ok(no_match());
+            }
+        }
         return Ok(json!({"transcript":transcript,"action":action}));
     }
     if body["hueContext"] == true {
@@ -480,21 +523,18 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
         }
     }
     input.push(json!({"role":"user","content":transcript}));
-    let payload = json!({
-        "model": "gpt-5.4-mini", "store": false, "instructions": instructions,
-        "input": input, "tools": if change.is_some() {
-            json!([calendar_change::tool(), tool("clarify","Bei fehlendem Titel, unklarem Ursprungsdatum oder unklarem Verschiebeziel nachfragen.",json!({"reason":{"type":"string","enum":["change_title","change_source","change_target","multiple"]}}))])
-        } else {tools(&body["catalog"])}, "tool_choice": "required",
-        "parallel_tool_calls": false, "max_output_tokens": 400
-    });
-    let response = decoded(
-        client
-            .post(format!("{base}/responses"))
-            .bearer_auth(key)
-            .json(&payload)
-            .send()?,
-    )?;
-    let mut selected_action = action(&response)?;
+    let choices = if change.is_some() {
+        vec![calendar_change::tool(), tool("clarify","Bei fehlendem Titel, unklarem Ursprungsdatum oder unklarem Verschiebeziel nachfragen.",json!({"reason":{"type":"string","enum":["change_title","change_source","change_target","multiple"]}}))]
+    } else {
+        tools(&body["catalog"])
+    };
+    let mut selected_action = select_action(client, base, key, &instructions, input, choices)?;
+    if matches!(
+        selected_action["name"].as_str(),
+        Some("no_command" | "accept_dictation")
+    ) {
+        return Ok(no_match());
+    }
     let response_word = transcript
         .trim_matches(|c: char| !c.is_alphabetic())
         .to_lowercase();
@@ -505,9 +545,7 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
         selected_action["name"].as_str(),
         Some("create_todo" | "create_note")
     ) {
-        return Ok(
-            json!({"transcript":transcript,"action":{"name":"clarify","args":{"question":"Was möchtest du tun?"}}}),
-        );
+        return Ok(no_match());
     }
     if matches!(
         response_word.as_str(),
@@ -515,9 +553,7 @@ fn recognize(client: &Client, base: &str, key: &str, body: &Value) -> Result<Val
     ) && selected_action["name"] == "create_calendar_event"
         && (!response_word.starts_with("ja") || !requested_creation(&body["context"]))
     {
-        return Ok(
-            json!({"transcript":transcript,"action":{"name":"clarify","args":{"question":"Was möchtest du im Kalender tun?"}}}),
-        );
+        return Ok(no_match());
     }
     if change.is_some() || selected_action["name"] == "propose_calendar_change" {
         let proposal = calendar_change::ground(change.as_ref(), selected_action, today, selected);
@@ -564,7 +600,7 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.local_addr().unwrap());
         let service = std::thread::spawn(move || {
-            for step in 0..19 {
+            for step in 0..27 {
                 let (mut socket, _) = server.accept().unwrap();
                 let mut reader = BufReader::new(&socket);
                 let mut headers = String::new();
@@ -586,7 +622,26 @@ mod tests {
                     .unwrap();
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let reply = if step >= 15 {
+                let reply = if step >= 19 {
+                    if let Some(text) = match step {
+                        19 => Some("   "), 20 => Some("Ähm … hm!"),
+                        21 | 23 => Some("Schnorfeld blargh"), 25 => Some("Musik abspielen"),
+                        _ => None,
+                    } {
+                        assert!(headers.starts_with("POST /audio/transcriptions "));
+                        json!({"text":text})
+                    } else {
+                        assert!(headers.starts_with("POST /responses "));
+                        let payload: Value = serde_json::from_slice(&body).unwrap();
+                        let choices = payload["tools"].as_array().unwrap();
+                        assert!(choices.iter().any(|t| t["name"] == "no_command"));
+                        if step >= 24 {
+                            assert_eq!(choices.len(), 2);
+                            assert!(choices.iter().any(|t| t["name"] == "accept_dictation"));
+                        }
+                        json!({"output":[{"type":"function_call","name":if step == 26 {"accept_dictation"} else {"no_command"},"arguments":"{}"}]})
+                    }
+                } else if step >= 15 {
                     let (transcript, name, field) = if step <= 16 {
                         ("Leg für mich ein To-do an, dass ich den Müll rausbringen muss.", "create_todo", "title")
                     } else {
@@ -652,7 +707,7 @@ mod tests {
                     let payload: Value = serde_json::from_slice(&body).unwrap();
                     assert_eq!(payload["store"],false);
                     assert_eq!(payload["input"][1]["content"],"Spiele ein anderes Ambient-Album in der Küche");
-                    assert_eq!(payload["tools"].as_array().unwrap().len(),10);
+                    assert!(payload["tools"].as_array().unwrap().iter().any(|t| t["name"] == "no_command"));
                     assert_eq!(payload["tools"][7]["name"],"control_hue");
                     assert_eq!(payload["tools"][5]["name"],"list_music_crates");
                     assert_eq!(payload["tools"][5]["parameters"]["required"],json!([]));
@@ -734,7 +789,7 @@ mod tests {
         let typed = json!({"typedAnswer":"Ja","context":[{"role":"user","content":"Mein Termin am Freitag"},{"role":"assistant","content":"Meinst du diesen Freitag?"}]});
         assert_eq!(
             recognize(&client, &base, "fixture", &typed).unwrap()["action"]["name"],
-            "clarify"
+            "no_command"
         );
         let mut explicit = typed.clone();
         explicit["context"][0]["content"] =
@@ -769,6 +824,22 @@ mod tests {
                 json!({"name":name,"args":{(field):"Müll rausbringen"}})
             );
         }
+        for _ in 0..3 {
+            assert_eq!(
+                recognize(&client, &base, "fixture", &body).unwrap()["action"],
+                no_command()
+            );
+        }
+        let mut dictation = body.clone();
+        dictation["context"] = json!([{"role":"user","content":"Eine Notiz bitte."},{"role":"assistant","content":NOTE_QUESTION}]);
+        assert_eq!(
+            recognize(&client, &base, "fixture", &dictation).unwrap()["action"],
+            no_command()
+        );
+        assert_eq!(
+            recognize(&client, &base, "fixture", &dictation).unwrap()["action"],
+            json!({"name":"create_note","args":{"text":"Musik abspielen"}})
+        );
         service.join().unwrap();
     }
     #[test]
@@ -795,7 +866,6 @@ mod tests {
         for (reason, expected) in [
             ("room", "In welchem Raum möchtest du Musik hören?"),
             ("date", "Welchen Tag meinst du?"),
-            ("fabricated-album", "Was möchtest du tun?"),
         ] {
             let args = json!({"reason":reason,"question":"Höre das erfundene Album. Hier sind zehn Empfehlungen …"});
             let response = json!({"output":[{"type":"function_call","name":"clarify","arguments":args.to_string()}]});
@@ -806,10 +876,12 @@ mod tests {
         }
         let legacy = json!({"question":"Frei erfundene Empfehlung"});
         let response = json!({"output":[{"type":"function_call","name":"clarify","arguments":legacy.to_string()}]});
-        assert_eq!(
-            action(&response).unwrap()["args"]["question"],
-            "Was möchtest du tun?"
-        );
+        assert_eq!(action(&response).unwrap(), no_command());
+        for reason in ["unclear", "unsupported", "fabricated-album"] {
+            let args = json!({"reason":reason});
+            let response = json!({"output":[{"type":"function_call","name":"clarify","arguments":args.to_string()}]});
+            assert_eq!(action(&response).unwrap(), no_command());
+        }
     }
 
     #[test]

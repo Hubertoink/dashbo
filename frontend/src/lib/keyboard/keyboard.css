@@ -67,14 +67,12 @@ dialog.dashbo-sheet[data-touch-keyboard-open] {
   height: min(758px, calc(100dvh - var(--sheet-bottom) - 16px));
 }
 @media (max-width: 600px) {
-  dialog.dashbo-sheet[data-touch-keyboard-open] { bottom: var(--touch-keyboard-height); height: calc(100dvh - var(--touch-keyboard-height)); }
+  dialog.dashbo-sheet[data-touch-keyboard-open] { bottom: var(--touch-keyboard-height); height: calc(100dvh - var(--touch-keyboard-height) - var(--window-bar-height,0px)); }
 }
 @media (max-height: 480px) {
   .dashbo-keyboard-dock { --key-height: 8dvh; --key-gap: 2px; padding-block: 3px; }
   .dashbo-keyboard-dock[data-size] { --key-height: clamp(22px, 7dvh, 32px); }
-  dialog.dashbo-sheet .sheet-grip { transition: height var(--keyboard-motion), margin-top var(--keyboard-motion); }
   dialog.dashbo-sheet header, dialog.dashbo-sheet footer { transition: padding var(--keyboard-motion); }
-  html:not([data-keyboard-closing]) dialog.dashbo-sheet[data-touch-keyboard-open] .sheet-grip { height: 0; margin-top: 0; }
   html:not([data-keyboard-closing]) dialog.dashbo-sheet[data-touch-keyboard-open] :is(header, footer) { padding-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {

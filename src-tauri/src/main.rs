@@ -158,6 +158,10 @@ fn main() {
             store::initialize(&dir)?;
             calendar::start_services(&store::connect(&dir)?);
             app.manage(DataDir(dir));
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_decorations(false)?;
+            }
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
                 window

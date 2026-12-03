@@ -150,5 +150,6 @@ export async function replyHue(prompt:HuePrompt, answer:string, request:HueReque
   const short=words.replace(/^(?:die |den |das |der |im |in der )/u,'');
   const matches=prompt.choices.filter(t=>[t.name,hueLabel(t),t.room??'',(t.name+' '+(t.room??'')).trim()].some(n=>normalized(n)===short));
   if (matches.length===1) return apply(prompt.args,matches[0],request,current);
+  if (!matches.length && !number) return {changed:false,prompt:null,message:'Keine passende Lichtauswahl erkannt.'};
   return ask(prompt.args,matches.length ? matches : prompt.choices);
 }

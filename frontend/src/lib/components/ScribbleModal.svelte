@@ -1,5 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import Minus from '@lucide/svelte/icons/minus';
+  import Undo2 from '@lucide/svelte/icons/undo-2';
   import SideSheet from './SideSheet.svelte';
   import SheetIcon from './SheetIcon.svelte';
   import ScribbleCanvas from './ScribbleCanvas.svelte';
@@ -104,11 +106,15 @@
       </fieldset>
       <fieldset><legend class="sheet-label">Strichstärke</legend>
         <div class="flex flex-wrap gap-2">{#each sizes as size}
-          <button type="button" class="pen-size" aria-pressed={selectedSize === size.key} on:click={() => selectedSize=size.key}>{size.label}</button>
+          <button type="button" class="pen-size icon" aria-label={size.label} title={size.label} aria-pressed={selectedSize === size.key} on:click={() => selectedSize=size.key}>
+            <Minus size={26} strokeWidth={size.width / 2 + 0.5} aria-hidden="true" />
+          </button>
         {/each}</div>
       </fieldset>
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="pen-size" on:click={handleUndo} title="Rückgängig (Strg+Z)">Rückgängig</button>
+        <button type="button" class="pen-size icon" on:click={handleUndo} aria-label="Rückgängig" title="Rückgängig (Strg+Z)">
+          <Undo2 size={20} aria-hidden="true" />
+        </button>
         <button type="button" class="pen-size" on:click={handleClear} disabled={!hasContent}>Fläche leeren</button>
       </div>
       {#if saveError}<p role="alert" class="text-sm text-rose-300">{saveError}</p>{/if}
@@ -132,4 +138,5 @@
   .swatch[aria-pressed=true] {border-color:var(--sheet-light);}
   .pen-size {padding:7px 12px;border-radius:var(--dialog-control-radius);border:1px solid #ffffff22;background:#ffffff07;color:#d0d9d4;font-size:13px;}
   .pen-size[aria-pressed=true] {background:color-mix(in srgb,var(--sheet-accent) 15%,transparent);border-color:color-mix(in srgb,var(--sheet-light) 55%,transparent);color:var(--sheet-light);}
+  .pen-size.icon {display:inline-grid;place-items:center;width:44px;height:44px;padding:0;}
 </style>

@@ -96,12 +96,16 @@ fn desktop_sessions_media_and_settings_stay_with_their_profiles() {
         json!({"images":[name]}),
     )
     .unwrap();
-    let appearance = json!({"overlay":true,"opacity":42,"base":"#FFFFFF",
+    let mut appearance = json!({"overlay":true,"opacity":42,"base":"#FFFFFF",
         "colors":["#101010","#2593F8","#9D09D3","#900E0E","#292C34","#B7BDC6"]});
     let route = "/settings/background/living-field/appearance";
     call("POST", route, t, json!({"appearance":appearance})).unwrap();
+    appearance["speed"] = json!(2.5);
+    call("POST", route, t, json!({"appearance":appearance})).unwrap();
     for (field, invalid) in [
         ("opacity", json!(101)),
+        ("speed", json!(0)),
+        ("speed", json!(4.25)),
         ("colors", json!(["#FFFFFF"])),
         ("base", json!("invalid")),
         ("overlay", json!("yes")),

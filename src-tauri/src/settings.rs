@@ -325,6 +325,13 @@ pub fn handle(
             }
             if let Some(v) = b.get(input) {
                 if key == "background.livingFieldAppearance" {
+                    if let Some(speed) = v.get("speed") {
+                        if !speed.as_f64().is_some_and(|n| (0.25..=4.0).contains(&n)) {
+                            return Err(
+                                "Ungültige Animationsgeschwindigkeit für Living Field.".into()
+                            );
+                        }
+                    }
                     let color = |value: &Value| {
                         value.as_str().is_some_and(|s| {
                             s.len() == 7

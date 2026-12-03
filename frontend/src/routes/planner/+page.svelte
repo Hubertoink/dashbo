@@ -100,7 +100,7 @@
   let weekEvents: EventDto[] = [];
 
   // Background (match dashboard setting)
-  let backgroundUrl = DEFAULT_BACKGROUND;
+  let backgroundUrl = '';
   let appearance = fieldAppearance();
   let photoRotation: string[] = [];
   let backgroundLivingFieldEnabled = false;
@@ -1002,6 +1002,7 @@
           await refreshTodoMeta();
         }
       } catch (err) {
+        if (!backgroundUrl) backgroundUrl = DEFAULT_BACKGROUND;
         metaError = err instanceof Error ? err.message : 'Fehler beim Laden.';
       } finally {
         metaLoading = false;

@@ -134,7 +134,7 @@
 </script>
 
 {#if open}
-  <SideSheet title={mode === 'edit' ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'} icon="task" {tone} {onClose}
+  <SideSheet title={mode === 'edit' ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'} icon="task" fitContent {tone} {onClose}
     formId="dashbo-task-form" primaryLabel={saving ? 'Speichern…' : mode === 'edit' ? 'Speichern' : 'Aufgabe erstellen'} busy={saving} disabled={!title.trim()}>
     <form id="dashbo-task-form" class="sheet-form" on:submit|preventDefault={submit}>
       <label><span class="sheet-label">Titel</span><input class="sheet-field" data-sheet-focus required bind:value={title} placeholder="Was ist zu erledigen?" /></label>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import LivingField from '$lib/components/LivingField.svelte';
   import SideSheet from '$lib/components/SideSheet.svelte';
-  import { fieldAppearance, type FieldAppearance } from '$lib/livingField/appearance';
+  import { fieldAppearance, speedRange, type FieldAppearance } from '$lib/livingField/appearance';
 
   export let appearance: FieldAppearance;
   export let imageUrl: string;
@@ -23,7 +23,7 @@
 <SideSheet title="Living Field" subtitle="Hintergrund anpassen" icon="field" {onClose} {primaryLabel} {busy} onPrimary={submit}>
   <div class="properties">
     <div class="preview" aria-hidden="true" style:background-image={value.overlay ? `url('${imageUrl}')` : undefined}>
-      <LivingField appearance={value} preview />
+      <LivingField appearance={value} preview animatePreview />
     </div>
     <fieldset disabled={busy}>
       <legend>Hintergrund</legend>
@@ -43,6 +43,10 @@
     {/if}
     <label class="opacity">Deckkraft der Wolken <span>{value.opacity} %</span>
       <input type="range" min="0" max="100" step="1" disabled={busy} bind:value={value.opacity} aria-label="Deckkraft der Wolken"/>
+    </label>
+    <label class="opacity">Animationsgeschwindigkeit <span>{value.speed.toLocaleString('de-DE')}×</span>
+      <input type="range" min={speedRange.min} max={speedRange.max} step={speedRange.step} disabled={busy}
+        bind:value={value.speed} aria-label="Animationsgeschwindigkeit" aria-valuetext={value.speed.toLocaleString('de-DE') + '-fach'} />
     </label>
     <fieldset disabled={busy}>
       <legend>Wolkenfarben</legend>

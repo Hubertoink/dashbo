@@ -571,7 +571,7 @@ export async function deletePerson(id: number): Promise<void> {
 }
 
 export type WeatherDto =
-  | { ok: true; stale?: boolean; temp: number | null; description: string | null; icon: string | null; city: string | null; fetchedAt: string }
+  | { ok: true; stale?: boolean; temp: number | null; code?: number | null; description: string | null; icon: string | null; city: string | null; fetchedAt: string }
   | { ok: false; error: string; fetchedAt: string; status?: number };
 
 export async function fetchWeather(): Promise<WeatherDto> {

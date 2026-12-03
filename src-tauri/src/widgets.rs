@@ -153,7 +153,7 @@ fn weather(
             } else {
                 let d = &v["current"];
                 Ok(
-                    json!({"ok":true,"city":g["name"],"temp":d["temperature_2m"],"description":description(d["weather_code"].as_i64()),"icon":null,"fetchedAt":now()}),
+                    json!({"ok":true,"city":g["name"],"temp":d["temperature_2m"],"code":d["weather_code"],"description":description(d["weather_code"].as_i64()),"icon":null,"fetchedAt":now()}),
                 )
             }
         },

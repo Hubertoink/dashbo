@@ -8,8 +8,7 @@ export const DASHBOARD_BG_DIMMING_KEY = 'dashbo_dashboard_bg_dimming';
 export const DASHBOARD_BG_DIMMING_DEFAULT = 50;
 
 export function getDashboardGlassBlurEnabledFromStorage(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY) === '1';
+  return typeof localStorage === 'undefined' || localStorage.getItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY) !== '0';
 }
 
 export function getDashboardTextStyleFromStorage(): ClockStyle {

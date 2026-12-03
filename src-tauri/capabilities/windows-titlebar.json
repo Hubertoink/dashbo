@@ -1,0 +1,13 @@
+{
+  "identifier": "windows-titlebar",
+  "description": "Window controls in the Windows desktop title bar",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
+  ]
+}

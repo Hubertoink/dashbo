@@ -528,7 +528,7 @@
       </div>
 
       <fieldset>
-        <legend class="mb-2 text-sm text-white/80">Wetterbanner im Standby</legend>
+        <legend class="mb-2 text-sm text-white/80">Wetterbanner für Dashboard und Standby</legend>
         <div class="grid max-w-sm grid-cols-2 gap-2">
           {#each ['landschaft', 'urban'] as style}
             <label class="cursor-pointer">

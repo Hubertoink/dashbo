@@ -1,11 +1,14 @@
 import { palette } from './settings';
 
-export type FieldAppearance = { overlay: boolean; opacity: number; base: string; colors: string[] };
+export type FieldAppearance = { overlay: boolean; opacity: number; speed: number; base: string; colors: string[] };
+export const speedRange = { min: 0.25, max: 4, step: 0.25 };
 const hex = (value: unknown, fallback: string) => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value) ? value.toUpperCase() : fallback;
 
 export function fieldAppearance(raw?: Partial<FieldAppearance> | null): FieldAppearance {
   return {
     overlay: raw?.overlay === true,
+    speed: typeof raw?.speed === 'number' && Number.isFinite(raw.speed)
+      ? Math.min(speedRange.max, Math.max(speedRange.min, raw.speed)) : 1,
     opacity: Number.isInteger(raw?.opacity) ? Math.min(100, Math.max(0, raw!.opacity!)) : 100,
     base: hex(raw?.base, '#E6E8E8'),
     colors: palette.map((color,i) => hex(raw?.colors?.[i], color))

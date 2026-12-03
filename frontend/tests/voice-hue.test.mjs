@@ -48,6 +48,8 @@ test('an ambiguous or missing target only asks. Local answers resolve a specific
   assert.match(step.message,/Küche/);
   assert.match(step.message,/Wohnzimmer/);
   assert.ok((await replyHue(step.prompt,'das dritte',f.request,live)).prompt);
+  assert.equal((await replyHue(step.prompt,'schnorfel blargh',f.request,live)).prompt,null);
+  assert.equal(f.writes.length,0);
   const next=await replyHue(step.prompt,'in der Küche',f.request,live);
   assert.ok(next.changed);
   assert.equal(f.writes[0].path,'/hue/targets/b/state');

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { fly } from 'svelte/transition';
   import SheetIcon from './SheetIcon.svelte';
 
   export let title: string;
@@ -15,6 +16,7 @@
   export let disabled = false;
   export let busy = false;
   export let danger = false;
+  export let fitContent = false;
   let panel: HTMLDialogElement;
   let heading: HTMLHeadingElement;
   let startedOutside = false;
@@ -25,6 +27,10 @@
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   }
   function dismiss() { if (!busy) onClose(); }
+  function leave(node: HTMLDialogElement) {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return fly(node, {x: 24, duration: reduced ? 0 : 160});
+  }
   function keepTabInPanel(e: KeyboardEvent) {
     if (e.key !== 'Tab') return;
     const controls = Array.from(panel.querySelectorAll<HTMLElement>(
@@ -59,13 +65,13 @@
   });
 </script>
 
-<dialog class="dashbo-sheet dashbo-dialog-glass" data-background-tone={tone} bind:this={panel} aria-label={title} aria-modal="true"
+<dialog class="dashbo-sheet dashbo-dialog-glass" class:compact={fitContent} data-background-tone={tone} bind:this={panel} aria-label={title} aria-modal="true"
+  out:leave|global
   on:keydown={keepTabInPanel}
   on:cancel|preventDefault={dismiss}
   on:pointerdown={(e) => startedOutside = outside(e)}
   on:pointerup={(e) => { if (startedOutside && outside(e)) dismiss(); startedOutside = false; }}>
   <div class="sheet-layout">
-    <div class="sheet-grip" aria-hidden="true"></div>
     <header>
       <span class="sheet-symbol"><SheetIcon name={icon} size={30} /></span>
       <div class="sheet-heading">
@@ -107,18 +113,10 @@
     border: 1px solid var(--glass-edge);
     border-radius: var(--dialog-radius);
   }
-  .dashbo-sheet[open] { animation: sheet-in .24s cubic-bezier(.2,.8,.25,1) both; }
-  .dashbo-sheet::backdrop { background: rgb(6 11 22 / 24%); }
+  .dashbo-sheet[open] { animation: sheet-in .24s cubic-bezier(.2,.8,.25,1); }
+  .dashbo-sheet::backdrop { background: rgb(6 11 22 / 24%); transition:background-color 160ms ease; }
+  .dashbo-sheet:global([inert])::backdrop { background:transparent; }
   .sheet-layout { height: 100%; display: flex; flex-direction: column; min-width: 0; }
-  .sheet-grip {
-    flex: none;
-    width: 48px;
-    height: 6px;
-    margin: 22px auto 0;
-    border-radius: 8px;
-    background: #ffffff3d;
-    box-shadow: inset 0 1px 0 #ffffff26;
-  }
   header {
     display: flex;
     align-items: center;
@@ -189,12 +187,20 @@
     .sheet-actions { position: absolute; top: 19px; right: 20px; }
   }
   @media(max-width:600px) {
-    .dashbo-sheet { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
-    .sheet-grip { margin-top: max(10px,env(safe-area-inset-top)); }
+    .dashbo-sheet { inset: var(--window-bar-height,0px) 0 0; width: 100%; height: calc(100dvh - var(--window-bar-height,0px)); border: 0; border-radius: 0; }
     .sheet-body { padding-inline: 20px; }
-    header { padding: 14px 20px 19px; gap: 12px; }
+    header { padding: max(14px,env(safe-area-inset-top)) 20px 19px; gap: 12px; }
     .sheet-symbol { width: 49px; height: 51px; }
     h2 { font-size: 21px; }
   }
-  @media(prefers-reduced-motion:reduce) { .dashbo-sheet[open] { animation:none; } }
+  .dashbo-sheet.compact {
+    --compact-limit:calc(100dvh - var(--sheet-bottom,clamp(16px,5.94vh,53px)) - var(--window-bar-height,0px) - 16px);
+    top:auto;height:auto;max-height:var(--compact-limit);
+  }
+  .compact .sheet-layout {height:auto;max-height:calc(var(--compact-limit) - 2px);}
+  .compact .sheet-body {flex:0 1 auto;}
+  @media(max-width:600px) {
+    .dashbo-sheet.compact {--compact-limit:calc(100dvh - var(--window-bar-height,0px) - var(--sheet-bottom,0px));border-radius:var(--dialog-radius) var(--dialog-radius) 0 0;}
+  }
+  @media(prefers-reduced-motion:reduce) { .dashbo-sheet[open] { animation:none; } .dashbo-sheet::backdrop {transition:none;} }
 </style>

@@ -16,24 +16,10 @@
 </script>
 
 <script lang="ts">
-  import { daysForMonthGrid, formatGermanDayLabel, formatMonthTitle, sameDay } from '$lib/date';
+  import { daysForMonthGrid, sameDay } from '$lib/date';
   import type { EventDto, HolidayDto, TagColorKey } from '$lib/api';
-  import { fade, fly } from 'svelte/transition';
-
-  type DashboardSuggestionDto = {
-    suggestionKey: string;
-    title: string;
-    description?: string | null;
-    location?: string | null;
-    date: Date;
-    allDay: boolean;
-    startTime?: string; // HH:MM (local)
-    endTime?: string; // HH:MM (local)
-    webCalendarId?: number;
-    tag?: import('$lib/api').EventDto['tag'];
-    person?: import('$lib/api').EventDto['person'];
-    persons?: import('$lib/api').EventDto['persons'];
-  };
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
 
   export let monthAnchor: Date;
   export let selected: Date;
@@ -42,19 +28,17 @@
   export let holidays: HolidayDto[] = [];
   export let suggestions: DashboardSuggestionDto[] = [];
   export let onMonthChange: ((delta: number) => void) | null = null;
-  export let onAcceptSuggestion: ((s: DashboardSuggestionDto) => void) | null = null;
-  export let onJumpToToday: (() => void) | null = null;
+  export let onJumpToToday: () => void;
   export let viewMode: 'month' | 'week' = 'month';
   export let onSetViewMode: (m: 'month' | 'week') => void;
-  export let upcomingMode: boolean = false;
-  export let onToggleUpcoming: () => void;
-  export let onOpenPlanner: (() => void) | null = null;
-  export let tone: 'light' | 'dark' = 'light';
+  export let now: Date;
+  let switchedView = false;
 
-  // Keep public props referenced even if the current template variant doesn't use them.
-  $: void onAcceptSuggestion;
-  $: void viewMode;
-  $: void onSetViewMode;
+  function switchView(mode: 'month' | 'week') {
+    if (mode === viewMode) return;
+    switchedView = true;
+    onSetViewMode(mode);
+  }
 
   const dotBg: Record<TagColorKey, string> = {
     fuchsia: 'bg-fuchsia-500',
@@ -76,6 +60,17 @@
     violet: 'bg-violet-400/30',
     sky: 'bg-sky-400/30',
     lime: 'bg-lime-400/30'
+  };
+
+  const pillHex: Record<TagColorKey, string> = {
+    fuchsia: '#d946ef',
+    cyan: '#22d3ee',
+    emerald: '#34d399',
+    amber: '#fbbf24',
+    rose: '#fb7185',
+    violet: '#a78bfa',
+    sky: '#38bdf8',
+    lime: '#a3e635'
   };
 
   const hexRe = /^#[0-9a-fA-F]{6}$/;
@@ -129,33 +124,16 @@
     return yyyymmddLocal(s) !== yyyymmddLocal(end);
   }
 
-  function startsOnDay(e: EventDto, day: Date) {
-    return sameDay(startOfLocalDay(new Date(e.startAt)), startOfLocalDay(day));
+  function eventColor(event: EventDto) {
+    return event.tag?.color ?? event.persons?.[0]?.color ?? event.person?.color;
   }
 
-  let eventsByDay: Map<string, EventDto[]> = new Map();
-  $: {
-    const m = new Map<string, EventDto[]>();
-    for (const e of events) {
-      const start = startOfLocalDay(new Date(e.startAt));
-      const end = e.endAt ? startOfLocalDay(new Date(e.endAt)) : start;
-
-      const maxSpanDays = 62;
-      const spanDays = Math.min(
-        maxSpanDays,
-        Math.max(0, Math.round((end.getTime() - start.getTime()) / (24 * 3600 * 1000)))
-      );
-
-      for (let i = 0; i <= spanDays; i++) {
-        const day = addLocalDays(start, i);
-        const k = dateKey(day);
-        const arr = m.get(k) ?? [];
-        arr.push(e);
-        m.set(k, arr);
-      }
-    }
-    eventsByDay = m;
-  }
+  $: eventsByDay = new Map(days.map(d => {
+    const start = startOfLocalDay(d);
+    const end = addLocalDays(start, 1);
+    return [dateKey(d), events.filter(e => !isMultiDay(e) && new Date(e.startAt) >= start && new Date(e.startAt) < end)
+      .sort((a,b) => Number(b.allDay) - Number(a.allDay) || Date.parse(a.startAt) - Date.parse(b.startAt))];
+  }));
 
   let holidaysByDay: Map<string, HolidayDto[]> = new Map();
   $: {
@@ -182,24 +160,28 @@
     suggestionsByDay = m;
   }
 
-  const weekDays = [
-    new Date(2024, 0, 1),
-    new Date(2024, 0, 2),
-    new Date(2024, 0, 3),
-    new Date(2024, 0, 4),
-    new Date(2024, 0, 5),
-    new Date(2024, 0, 6),
-    new Date(2024, 0, 7)
-  ];
+  const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  const dateLabel = new Intl.DateTimeFormat('de-DE', {dateStyle:'full'});
+  const monthLabel = new Intl.DateTimeFormat('de-DE', {month:'long',year:'numeric'});
+  const weekLabel = new Intl.DateTimeFormat('de-DE', {day:'numeric', month:'short',year:'numeric'});
+  const timeLabel = new Intl.DateTimeFormat('de-DE', {hour:'2-digit', minute:'2-digit'});
 
-  $: days = daysForMonthGrid(monthAnchor);
-  $: monthTitle = formatMonthTitle(monthAnchor);
+  function monthDays(anchor: Date) {
+    const all = daysForMonthGrid(anchor);
+    const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
+    const first = (new Date(anchor.getFullYear(), anchor.getMonth(), 1).getDay() + 6) % 7;
+    return all.slice(0, Math.ceil((first + last) / 7) * 7);
+  }
 
-  $: weeks = (() => {
-    const out: Date[][] = [];
-    for (let i = 0; i < days.length; i += 7) out.push(days.slice(i, i + 7));
-    return out;
-  })();
+  $: monday = addLocalDays(selected, -((selected.getDay() + 6) % 7));
+  $: days = viewMode === 'month' ? monthDays(monthAnchor) : weekdays.map((_, i) => addLocalDays(monday, i));
+  $: weeks = Array.from({length: days.length / 7}, (_, i) => days.slice(i * 7, i * 7 + 7));
+  $: period = viewMode === 'month' ? monthLabel.format(monthAnchor) : weekLabel.formatRange(monday, addLocalDays(monday,6));
+
+  function changePeriod(delta: number) {
+    if (viewMode === 'week') onSelect(addLocalDays(selected, delta * 7));
+    else onMonthChange?.(delta);
+  }
 
   $: weekSegments = (() => {
     const out: WeekSegment[][][] = [];
@@ -268,277 +250,133 @@
     return out;
   })();
 
-  $: weekLaneCount = weekSegments.map(lanes =>
-    (lanes[1]?.length ?? 0) > 0 ? 2 : (lanes[0]?.length ?? 0) > 0 ? 1 : 0
-  );
-
-  // Track slide direction for animation: 1 = forward (right to left), -1 = backward (left to right)
-  let slideDirection = 1;
-  // Unique key for triggering grid animation
-  $: monthKey = `${monthAnchor.getFullYear()}-${monthAnchor.getMonth()}`;
-
-  function clampDateToMonth(d: Date, anchor: Date) {
-    const year = anchor.getFullYear();
-    const month = anchor.getMonth();
-    const day = d.getDate();
-    const lastDay = new Date(year, month + 1, 0).getDate();
-    return new Date(year, month, Math.min(day, lastDay));
-  }
-
-  function shiftMonth(delta: number) {
-    slideDirection = delta > 0 ? 1 : -1;
-    const nextAnchor = new Date(monthAnchor.getFullYear(), monthAnchor.getMonth() + delta, 1);
-    const nextSelected = clampDateToMonth(selected, nextAnchor);
-    onSelect(nextSelected);
-  }
 </script>
 
-<div class="h-full min-h-0 flex flex-col {tone === 'dark' ? 'text-shadow-light' : 'text-shadow'}">
-  <div class="relative overflow-hidden">
-    <div class="px-4 lg:px-8 pt-6 lg:pt-8 pb-3 lg:pb-4 opacity-0 pointer-events-none select-none" aria-hidden="true">
-      <div class="flex items-center justify-between gap-4">
-        <div class="text-3xl lg:text-4xl font-semibold tracking-wide">{monthTitle}</div>
-        <div class="h-9 w-9"></div>
+<section class="calendar" aria-label="Kalender" class:weekly={viewMode === 'week'} class:switched={switchedView}>
+  <header class="calendar-head">
+    <div class="period">
+      <button type="button" aria-label={viewMode === 'month' ? 'Vorheriger Monat' : 'Vorherige Woche'} on:click={() => changePeriod(-1)}><ChevronLeft size={20}/></button>
+      <h2>{period}</h2>
+      <button type="button" aria-label={viewMode === 'month' ? 'Nächster Monat' : 'Nächste Woche'} on:click={() => changePeriod(1)}><ChevronRight size={20}/></button>
+    </div>
+    <div class="calendar-controls">
+      <button type="button" class="today-button" on:click={onJumpToToday}>Heute</button>
+      <div class="switch" role="group" aria-label="Kalenderansicht">
+        <button type="button" aria-pressed={viewMode === 'month'} on:click={() => switchView('month')}>Monat</button>
+        <button type="button" aria-pressed={viewMode === 'week'} on:click={() => switchView('week')}>Woche</button>
       </div>
     </div>
-
-    {#key monthTitle}
-      <div
-        class="absolute inset-0 px-4 lg:px-8 pt-6 lg:pt-8 pb-3 lg:pb-4"
-        in:fly={{ x: slideDirection * 40, duration: 180 }}
-        out:fly|local={{ x: slideDirection * -40, duration: 180 }}
-      >
-        <div class="flex items-center justify-between gap-4">
-          <div class="grid items-center gap-3" style="grid-template-columns: 2rem auto 2rem;">
-            {#if onMonthChange}
-              <button
-                type="button"
-                class="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 text-white/50 hover:text-white/80 transition-all grid place-items-center"
-                aria-label="Vorheriger Monat"
-                on:click={() => {
-                  slideDirection = -1;
-                  onMonthChange?.(-1);
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M15 18l-6-6 6-6" />
-                </svg>
-              </button>
-            {:else}
-              <div class="h-8 w-8"></div>
-            {/if}
-
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <div
-            class="text-3xl lg:text-4xl font-semibold tracking-wide cursor-pointer select-none"
-            aria-label="Zum aktuellen Monat"
-            title="Zum aktuellen Monat"
-            on:click={() => onJumpToToday?.()}
-          >
-            {monthTitle}
-          </div>
-
-          {#if onMonthChange}
-            <button
-              type="button"
-              class="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 text-white/50 hover:text-white/80 transition-all grid place-items-center"
-              aria-label="Nächster Monat"
-              on:click={() => {
-                slideDirection = 1;
-                onMonthChange?.(1);
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            </button>
-          {:else}
-            <div class="h-8 w-8"></div>
-          {/if}
-        </div>
-
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="h-9 w-9 rounded-xl transition-all duration-150 grid place-items-center bg-white/5 text-white/70 hover:bg-white/10 hover:text-white/85"
-            aria-label={upcomingMode ? 'Zurück' : 'Mehr anzeigen'}
-            on:click={onToggleUpcoming}
-          >
-            {#if upcomingMode}
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-white/80">
-                <path d="M15 18l-6-6 6-6" />
-              </svg>
-            {:else}
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-white/80">
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            {/if}
-          </button>
-
-          {#if onOpenPlanner}
-            <button
-              type="button"
-              class="h-9 w-9 rounded-xl bg-white/5 text-white/60 hover:bg-white/10 hover:text-white/80 transition-all duration-150 grid place-items-center"
-              aria-label="Wochenplaner"
-              on:click={onOpenPlanner}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="16" y1="2" x2="16" y2="6"></line>
-                <line x1="8" y1="2" x2="8" y2="6"></line>
-                <line x1="3" y1="10" x2="21" y2="10"></line>
-                <line x1="10" y1="14" x2="10" y2="18"></line>
-                <line x1="14" y1="14" x2="14" y2="18"></line>
-                <line x1="8" y1="16" x2="16" y2="16"></line>
-              </svg>
-            </button>
-          {/if}
-        </div>
-      </div>
-    </div>
-  {/key}
-  </div>
-
-  <div class="px-4 lg:px-8">
-    <div class="grid grid-cols-7 gap-1.5 lg:gap-3 text-white/70">
-      {#each weekDays as d}
-        <div class="px-1.5 lg:px-3 text-xs lg:text-base font-semibold">{formatGermanDayLabel(d)}</div>
-      {/each}
-    </div>
-  </div>
-
-  <div class="px-4 lg:px-8 pt-3 lg:pt-4 flex-1 min-h-0 overflow-hidden relative">
-    {#key monthKey}
-    <div
-      class="absolute inset-0 h-full min-h-0 grid grid-rows-6 gap-1 lg:gap-1.5"
-      in:fly={{ x: slideDirection * 50, duration: 200 }}
-      out:fly|local={{ x: slideDirection * -50, duration: 180 }}
-    >
-      {#each weeks as week, wi}
-        <div class="relative min-h-0">
-          <div class="relative z-10 grid grid-cols-7 gap-1.5 lg:gap-3 h-full">
-            {#each week as d}
-              {@const isSelected = sameDay(d, selected)}
-              {@const inMonth = d.getMonth() === monthAnchor.getMonth()}
-              {@const isToday = sameDay(d, new Date())}
-              {@const dayEvents = eventsByDay.get(dateKey(d)) ?? []}
-              {@const visibleEventBadges = dayEvents.filter((ev) => !isMultiDay(ev))}
-              {@const dayHolidays = holidaysByDay.get(dateKey(d)) ?? []}
-              {@const daySuggestions = suggestionsByDay.get(dateKey(d)) ?? []}
-              {@const numLanes = weekLaneCount[wi] ?? 0}
-
-              <button
-                type="button"
-                class={`relative h-full min-h-[48px] lg:min-h-[60px] rounded-xl lg:rounded-2xl text-left px-2 lg:px-3 pt-1.5 lg:pt-2 pb-1 lg:pb-1.5 transition flex flex-col justify-start overflow-hidden
-                  ${inMonth ? 'text-white' : 'text-white/35'}
-                  ${isSelected ? 'dashbo-selected-day' : 'bg-white/0 hover:bg-white/10 active:bg-white/15'}
-                  ${isToday ? 'dashbo-today-ring' : ''}
-                  active:scale-95
-                `}
-                on:click={() => onSelect(new Date(d))}
-              >
-                <!-- Day number (z-0, multi-day bars overlay with transparency) -->
-                <div class="text-xl lg:text-3xl font-semibold leading-none relative" style="text-shadow: 0 1px 3px rgba(0,0,0,0.5);">{d.getDate()}</div>
-
-                <!-- Pill badges below date number, stacked vertically -->
-                {#if visibleEventBadges.length > 0 || dayHolidays.length > 0 || daySuggestions.length > 0}
-                  {@const MAX_PILLS = numLanes >= 2 ? 2 : 3}
-                  {@const allBadgeItems = [
-                    ...dayHolidays.map(h => ({ type: 'holiday' as const, title: h.title, colorClass: '', colorStyle: '', source: null })),
-                    ...visibleEventBadges.map(ev => {
-                      const p0 = (ev.persons && ev.persons.length > 0 ? ev.persons[0] : ev.person) ?? null;
-                      const bgClass = ev.tag
-                        ? isTagColorKey(ev.tag.color) ? pillBg[ev.tag.color] : isHexColor(ev.tag.color) ? '' : 'bg-white/20'
-                        : p0 ? pillBg[p0.color as TagColorKey] ?? 'bg-white/20' : 'bg-white/20';
-                      const bgStyle = ev.tag && isHexColor(ev.tag.color) ? `background-color: ${ev.tag.color}44` : '';
-                      return { type: 'event' as const, title: ev.title, colorClass: bgClass, colorStyle: bgStyle, source: ev.source ?? 'dashbo' };
-                    }),
-                    ...daySuggestions.map(sg => ({ type: 'suggestion' as const, title: sg.title, colorClass: 'bg-violet-500/30', colorStyle: '', source: null }))
-                  ]}
-                  {@const visibleBadges = allBadgeItems.slice(0, MAX_PILLS)}
-                  {@const overflow = allBadgeItems.length - MAX_PILLS}
-                  <div class="mt-0.5 flex flex-col gap-[2px] lg:gap-0.5 min-w-0 overflow-hidden">
-                    {#each visibleBadges as badge, i}
-                      {#if badge.type === 'holiday'}
-                        <div class="h-[14px] lg:h-[18px] rounded-full border border-white/50 bg-white/0 px-1.5 lg:px-2 flex items-center self-start max-w-full" title={badge.title}>
-                          <span class="text-[8px] lg:text-[10px] font-semibold text-white/60 truncate leading-none">{badge.title}</span>
-                        </div>
-                      {:else if badge.type === 'suggestion'}
-                        <div class="h-[14px] lg:h-[18px] rounded-full border border-dashed border-violet-400/60 bg-violet-500/25 px-1.5 lg:px-2 flex items-center self-start max-w-full" title={badge.title}>
-                          <span class="text-[8px] lg:text-[10px] font-semibold text-violet-200/80 truncate leading-none">{badge.title}</span>
-                        </div>
-                      {:else}
-                        {#if i === 0}
-                          <!-- First event: full-width pill with truncated title -->
-                          <div
-                            class={`h-[14px] lg:h-[18px] rounded-full px-1.5 lg:px-2 flex items-center self-start max-w-full ${badge.colorClass} ${badge.source === 'outlook' ? 'border border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : ''}`}
-                            style={badge.colorStyle}
-                            title={badge.source === 'outlook' ? `Outlook · ${badge.title}` : badge.title}
-                          >
-                            <span class="text-[8px] lg:text-[10px] font-semibold text-white/90 truncate leading-none">{badge.title}</span>
-                          </div>
-                        {:else}
-                          <!-- Additional events: smaller pill -->
-                          <div
-                            class={`h-[12px] lg:h-[16px] rounded-full px-1.5 lg:px-2 flex items-center self-start max-w-full ${badge.colorClass} ${badge.source === 'outlook' ? 'border border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : ''}`}
-                            style={badge.colorStyle}
-                            title={badge.source === 'outlook' ? `Outlook · ${badge.title}` : badge.title}
-                          >
-                            <span class="text-[7px] lg:text-[9px] font-semibold text-white/75 truncate leading-none">{badge.title}</span>
-                          </div>
-                        {/if}
-                      {/if}
-                    {/each}
-                    {#if overflow > 0}
-                      <div class="h-[12px] lg:h-[16px] rounded-full bg-white/10 px-1.5 lg:px-2 flex items-center self-start">
-                        <span class="text-[7px] lg:text-[9px] font-semibold text-white/50 leading-none">+{overflow}</span>
-                      </div>
-                    {/if}
-                  </div>
-                {/if}
-              </button>
+  </header>
+  <div class="calendar-scroll">
+    <div class="calendar-body">
+      <div class="weekdays">{#each weekdays as name}<span>{name}</span>{/each}</div>
+      <div class="weeks" style:grid-template-rows={weekSegments.map(lanes => 'minmax(' + (60 + lanes.filter(lane => lane.length).length * 18) + 'px,1fr)').join(' ')}>
+        {#each weeks as week, wi}
+          <div class="week-row">
+            <div class="days">
+              {#each week as d}
+                {@const key = dateKey(d)}
+                {@const today = sameDay(d,now)}
+                {@const entries = eventsByDay.get(key) ?? []}
+                {@const offDays = holidaysByDay.get(key) ?? []}
+                {@const proposed = suggestionsByDay.get(key) ?? []}
+                {@const maxEvents = viewMode === 'week' ? 8 : Math.max(0, 2 - offDays.length)}
+                {@const more = Math.max(0, entries.length - maxEvents)}
+                <button type="button" class="day" class:outside={d.getMonth() !== monthAnchor.getMonth() && viewMode === 'month'}
+                  aria-label={dateLabel.format(d)} aria-current={today ? 'date' : undefined} aria-pressed={sameDay(d,selected)}
+                  on:click={() => onSelect(new Date(d))}>
+                  <span class="number">{d.getDate()}{#if today}<i aria-hidden="true"></i>{/if}{#if more}<small>+{more}</small>{/if}</span>
+                  {#each offDays as h}<span class="badge holiday" title={h.title}>{h.title}</span>{/each}
+                  {#each entries.slice(0,maxEvents) as e}
+                    {@const color = eventColor(e)}
+                    {@const pill = isHexColor(color) ? color : isTagColorKey(color) ? pillHex[color] : undefined}
+                    <span class="badge event" class:tinted={pill} style:--pill={pill} title={e.title}><i class={isTagColorKey(color) ? dotBg[color] : ''} style:background-color={isHexColor(color) ? color : undefined}></i><span>
+                      {#if viewMode === 'week' && !e.allDay}<small>{timeLabel.format(new Date(e.startAt))}</small>{/if}{e.title}
+                    </span></span>
+                  {/each}
+                  {#each proposed.slice(0,viewMode === 'week' ? 6 : 1) as sg}<span class="badge proposal" title={sg.title}>{sg.title}</span>{/each}
+                </button>
+              {/each}
+            </div>
+            {#each weekSegments[wi] ?? [] as lane}
+              {#if lane.length}
+                <div class="lanes" aria-hidden="true">{#each lane as seg (seg.key)}
+                  <span class={'lane ' + seg.colorClass} style={'grid-column:'+seg.startCol+' / '+(seg.endCol+1)+';'+(seg.colorStyle ?? '')} title={seg.title}>{seg.title}</span>
+                {/each}</div>
+              {/if}
             {/each}
           </div>
-
-          <!-- Multi-day bars (up to 2 lanes) -->
-          {#if (weekSegments[wi]?.[0]?.length ?? 0) > 0}
-            <div class="pointer-events-none absolute inset-x-0 top-[2px] lg:top-[4px] px-4 lg:px-8 z-20">
-              <div class="grid grid-cols-7 gap-1.5 lg:gap-3">
-                {#each weekSegments[wi]?.[0] ?? [] as seg (seg.key)}
-                  <div
-                    class={`h-[14px] lg:h-[18px] flex items-center overflow-hidden backdrop-blur-[1px] ${seg.isStart && seg.isEnd ? 'rounded-full' : seg.isStart ? 'rounded-l-full' : seg.isEnd ? 'rounded-r-full' : ''} ${seg.colorClass} ${seg.isOutlook ? 'border border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : ''}`}
-                    style={`grid-column: ${seg.startCol} / ${seg.endCol + 1}; ${seg.colorStyle ?? ''}`}
-                    title={seg.isOutlook ? `Outlook · ${seg.title}` : seg.title}
-                  >
-                    {#if seg.isStart}
-                      <span class="text-[8px] lg:text-[10px] font-semibold text-white/90 truncate leading-none whitespace-nowrap pl-1.5 lg:pl-2 pr-1">{seg.title}</span>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/if}
-
-          {#if (weekSegments[wi]?.[1]?.length ?? 0) > 0}
-            <div class="pointer-events-none absolute inset-x-0 top-[18px] lg:top-[24px] px-4 lg:px-8 z-20">
-              <div class="grid grid-cols-7 gap-1.5 lg:gap-3">
-                {#each weekSegments[wi]?.[1] ?? [] as seg (seg.key)}
-                  <div
-                    class={`h-[14px] lg:h-[18px] flex items-center overflow-hidden backdrop-blur-[1px] ${seg.isStart && seg.isEnd ? 'rounded-full' : seg.isStart ? 'rounded-l-full' : seg.isEnd ? 'rounded-r-full' : ''} ${seg.colorClass} opacity-90 ${seg.isOutlook ? 'border border-dashed border-cyan-200/60 ring-1 ring-inset ring-cyan-100/35' : ''}`}
-                    style={`grid-column: ${seg.startCol} / ${seg.endCol + 1}; ${seg.colorStyle ?? ''}`}
-                    title={seg.isOutlook ? `Outlook · ${seg.title}` : seg.title}
-                  >
-                    {#if seg.isStart}
-                      <span class="text-[8px] lg:text-[10px] font-semibold text-white/90 truncate leading-none whitespace-nowrap pl-1.5 lg:pl-2 pr-1">{seg.title}</span>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/if}
-        </div>
-      {/each}
+        {/each}
+      </div>
     </div>
-    {/key}
   </div>
-</div>
+</section>
+<style>
+  .calendar {height:100%; min-height:0; display:flex; flex-direction:column;}
+  .calendar-head,.period,.calendar-controls,.switch {display:flex; align-items:center;}
+  .calendar-head {justify-content:space-between; flex-wrap:wrap; column-gap:8px;}
+  .period,.calendar-controls {min-width:0;}
+  h2 {margin:0; font-size:clamp(1.05rem,2vw,2rem); font-weight:550; letter-spacing:-.04em; line-height:1.12;}
+  .calendar-head button {min-width:60px; min-height:60px; display:grid;place-items:center; border-radius:12px; font-size:.88rem;}
+  .calendar-head button:hover {background:var(--hub-hover);}
+  .calendar-controls {--control-height:36px;min-height:60px;}
+  .calendar-controls button {position:relative;min-height:var(--control-height);border-radius:10px;}
+  .calendar-controls button::before {content:'';position:absolute;inset:-12px 0;}
+  .switch {position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(2,1fr);}
+  .switch::before,.switch::after {content:"";position:absolute;inset:0;height:var(--control-height);border-radius:10px;pointer-events:none;z-index:-1;}
+  .switch::before {background:var(--hub-hover);box-shadow:inset 0 0 0 1px var(--hub-line);}
+  .switch::after {top:2px;left:2px;width:calc(50% - 2px);height:calc(var(--control-height) - 4px);border-radius:8px;background:var(--hub-active);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hub-highlight) 35%,transparent);}
+  .weekly .switch::after {transform:translateX(100%);}
+  .switch button {padding:0 15px;}
+  .calendar-head .switch button:hover {background:transparent;color:var(--hub-highlight);}
+  .switch button[aria-pressed=true] {font-weight:650;}
+  .today-button {margin-right:4px;}
+  .calendar-scroll {min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;}
+  .calendar-body {min-width:420px; min-height:100%; height:100%; display:flex; flex-direction:column;}
+  .weekdays,.days,.lanes {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));}
+  .weekdays {padding:7px 0 10px; text-align:center; text-transform:uppercase; font-weight:650; letter-spacing:.12em; font-size:.65rem; color:var(--hub-muted);}
+  .weeks {display:grid; flex:1;border:1px solid var(--hub-line);border-radius:10px;overflow:clip;transform-origin:50% 12%;}
+  .week-row {position:relative;min-height:0;display:flex;flex-direction:column;}
+  .week-row + .week-row {border-top:1px solid var(--hub-line);}
+  .days {background:linear-gradient(to right,transparent calc(100% - 1px),color-mix(in srgb,var(--hub-line) 55%,transparent) 0) 0 0 / calc(100% / 7) 100%;}
+  .days {flex:1;min-height:0;}
+  .day {position:relative;min-width:0;display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:3px; padding:clamp(5px,.7vw,12px); border-radius:10px; overflow:hidden; font-weight:500; touch-action:manipulation;}
+  .calendar:not(.weekly) .day {align-items:center;}
+  .day.outside {color:var(--hub-muted);}
+  .day:hover {background:var(--hub-hover);}
+  .day[aria-pressed=true] {background:var(--hub-active); box-shadow:inset 0 0 0 1px var(--hub-highlight);}
+  .day:focus-visible {outline-offset:-3px;}
+  .number {font-size:clamp(.96rem,1.3vw,1.35rem);font-variant-numeric:tabular-nums;display:flex;gap:6px;align-items:center;line-height:1.15;}
+  .number i {height:6px;width:6px;background:var(--hub-highlight);border-radius:50%;}
+  .number small {color:var(--hub-muted);font-size:.64rem;}
+  .badge,.lane {max-width:100%;font-size:clamp(.72rem,.88vw,.9rem);font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .badge {flex-shrink:0;}
+  .event {display:flex;align-items:baseline;gap:5px;}
+  .event i {width:5px;height:5px;border-radius:50%;flex:none;align-self:center;}
+  .event i:not([class]),.event i[class=''] {background:var(--hub-highlight);}
+  .event span {text-overflow:ellipsis;overflow:hidden;}
+  .holiday,.proposal {border-radius:5px;padding:0 5px;background:var(--hub-hover);}
+  .proposal {border:1px dashed var(--hub-line);}
+  /* Month view: entries and holidays render as compact pills, tinted with the tag/person colour. */
+  .calendar:not(.weekly) :is(.event,.holiday) {display:block;max-width:calc(100% - 4px);padding:1px 10px;border-radius:999px;font-size:clamp(.66rem,.78vw,.8rem);line-height:1.45;background:var(--hub-hover);border:1px solid var(--hub-line);}
+  .calendar:not(.weekly) .event.tinted {background:color-mix(in srgb,var(--pill) 34%,transparent);border-color:color-mix(in srgb,var(--pill) 55%,transparent);}
+  .calendar:not(.weekly) .event i {display:none;}
+  .calendar:not(.weekly) .proposal {border-radius:999px;padding:1px 10px;}
+  .lanes {pointer-events:none;position:relative;margin-top:-1px;}
+  .lane {margin:0 3px 1px;padding:0 5px;border-radius:4px;}
+  .weekly .week-row {min-height:180px;}
+  .weekly .day {gap:10px;}
+  .weekly .number {font-size:clamp(1.35rem,2.4vw,2.5rem);margin-bottom:4px;}
+  .weekly .event {width:100%;border-top:1px solid var(--hub-line);padding-top:7px;}
+  .weekly .event span {overflow-wrap:anywhere;}
+  .weekly .event {white-space:normal;}
+  .weekly .event small {display:block;color:var(--hub-muted);font-variant-numeric:tabular-nums;}
+  @media(prefers-reduced-motion:no-preference) {
+    .switch::after {transition:transform 200ms cubic-bezier(.2,.8,.25,1);}
+    .switched.weekly .weeks {animation:week-in 220ms cubic-bezier(.2,.8,.25,1);}
+    .switched:not(.weekly) .weeks {animation:month-in 220ms cubic-bezier(.2,.8,.25,1);}
+  }
+  @keyframes week-in {from {opacity:.4;transform:scale(.985);} to {opacity:1;transform:none;}}
+  @keyframes month-in {from {opacity:.4;transform:scale(.995);} to {opacity:1;transform:none;}}
+  @media(max-width:620px){.calendar-head {justify-content:center;} .period {justify-content:center;flex:1 1 100%;} .calendar-controls {justify-content:center;} }
+</style>

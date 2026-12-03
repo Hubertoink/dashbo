@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import WeatherBanner from './WeatherBanner.svelte';
   import { fetchForecast, type ForecastDto } from '$lib/api';
   import { weatherGroup, type WeatherBannerStyle } from '$lib/weatherBanner';
 
@@ -35,7 +36,7 @@
         <div class="text-left {small ? 'text-sm' : 'text-lg'} font-semibold tracking-wide opacity-80">{forecast.city}</div>
       {/if}
       {#if forecast.stale}<div class="text-xs opacity-70">Stand {new Date(forecast.fetchedAt).toLocaleString('de-DE')}</div>{/if}
-      {#each small ? forecast.days.slice(0, 5) : forecast.days as day (day.date)}
+      {#each small ? forecast.days.slice(0, 5) : forecast.days as day, index (day.date)}
         {@const group = weatherGroup(day.code)}
         {@const date = new Date(day.date + 'T00:00:00')}
         <div class={standby ? 'banner-row' : `flex items-center ${small ? 'gap-2' : 'gap-4'}`}>
@@ -43,7 +44,7 @@
           {#if !standby}<span class={small ? 'text-base' : 'text-xl'}>{group.icon}</span>{/if}
           <div class="flex items-baseline gap-1" class:banner={standby}>
             {#if standby}
-              <img src={`/wetterbanner/${bannerStyle}/${group.image}.webp`} alt={day.description || group.label} />
+              <WeatherBanner {bannerStyle} image={group.image} alt={day.description || group.label} delay={-0.37 * (index + 1)} />
             {/if}
             <span class="sr-only">Höchsttemperatur</span>
             <span class="{small ? 'text-sm' : 'text-lg'} font-semibold">{day.tempMax != null ? Math.round(day.tempMax) : '--'}°</span>
@@ -81,18 +82,5 @@
     flex-wrap: wrap;
     height: clamp(2.15rem, 5vh, 2.85rem);
     padding-inline: .5rem;
-  }
-  .banner img, .banner::after {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    z-index: -2;
-    object-fit: cover;
-  }
-  .banner::after {
-    content: '';
-    z-index: -1;
-    background: linear-gradient(90deg, transparent 20%, rgb(0 0 0 / 60%) 76%, rgb(0 0 0 / 74%));
   }
 </style>

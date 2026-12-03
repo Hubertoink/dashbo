@@ -1,3 +1,8 @@
+<script context="module" lang="ts">
+  const rotationPeriod = 10 * 60 * 1000;
+  let lastSlide: { url: string; until: number } | null = null;
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import LivingField from '$lib/components/LivingField.svelte';
@@ -20,7 +25,7 @@
   let photo: PhotoSample | null = null;
   let windows = false;
   let width = 0, height = 0;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   $: showPhoto = !livingField || appearance.overlay;
   $: if (mounted) startPhotos(showPhoto, imageUrl, rotation);
   $: if (windows) {
@@ -32,7 +37,7 @@
     mounted = true;
     return () => {
       mounted = false;
-      clearInterval(timer);
+      clearTimeout(timer);
       if (windows) captionColor.set(neutralCaption);
     };
   });
@@ -48,22 +53,43 @@
   }
 
   function startPhotos(visible: boolean, selected: string, candidates: string[]) {
-    clearInterval(timer);
-    if (!visible) return;
-    let index = Math.floor(Math.random()*candidates.length);
-    void display(candidates[index] || selected);
-    if (candidates.length>1) timer = setInterval(() => {
-      index = (index + 1 + Math.floor(Math.random()*(candidates.length-1))) % candidates.length;
-      void display(candidates[index]);
-    }, 10*60*1000);
+    clearTimeout(timer);
+    if (!visible || (!selected && !candidates.length)) {
+      activeImage = '';
+      photo = null;
+      return;
+    }
+    if (candidates.length < 2) {
+      void display(candidates[0] || selected);
+      return;
+    }
+
+    const previous = lastSlide ? candidates.indexOf(lastSlide.url) : -1;
+    let index = previous >= 0 ? previous : Math.floor(Math.random() * candidates.length);
+    function showUntil(until: number) {
+      const url = candidates[index];
+      lastSlide = { url, until };
+      void display(url);
+      timer = setTimeout(advance, Math.max(0, until - Date.now()));
+    }
+    function advance() {
+      index = (index + 1 + Math.floor(Math.random() * (candidates.length - 1))) % candidates.length;
+      showUntil(Date.now() + rotationPeriod);
+    }
+    if (previous >= 0 && lastSlide) {
+      if (lastSlide.until <= Date.now()) advance();
+      else showUntil(lastSlide.until);
+    } else {
+      showUntil(Date.now() + rotationPeriod);
+    }
   }
 </script>
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} />
 <div class="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-  {#if showPhoto}
+  {#if showPhoto && activeImage}
     <div class="absolute inset-0 bg-cover bg-center" class:kenburns={animatePhoto}
-      style:background-image={`url('${activeImage || imageUrl}')`} style:filter={filter}></div>
+      style:background-image={`url('${activeImage}')`} style:filter={filter}></div>
   {/if}
   {#if livingField}<LivingField {appearance} />{/if}
   <div class="absolute inset-0" style:background={overlay}></div>

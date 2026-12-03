@@ -2,8 +2,14 @@
   import type { EventDto, HolidayDto, TagColorKey } from '$lib/api';
   import { fetchEvents, fetchTodos, type TodoItemDto } from '$lib/api';
   import type { DashboardSuggestionDto } from '$lib/components/CalendarMonth.svelte';
-  import { fade, fly } from 'svelte/transition';
-  import { onDestroy } from 'svelte';
+  import Search from '@lucide/svelte/icons/search';
+  import Plus from '@lucide/svelte/icons/plus';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import X from '@lucide/svelte/icons/x';
+  import Repeat2 from '@lucide/svelte/icons/repeat-2';
+  import MapPin from '@lucide/svelte/icons/map-pin';
+  import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
+  import { onDestroy, onMount } from 'svelte';
   import { formatGermanShortDate, sameDay, startOfDay, endOfDay } from '$lib/date';
 
   import SideSheet from './SideSheet.svelte';
@@ -11,6 +17,7 @@
   import SheetIcon from './SheetIcon.svelte';
 
   export let selectedDate: Date;
+  export let now: Date;
   export let allowVoice = false;
   export let voiceAnchor: HTMLElement | null = null;
   export let voiceActive = false;
@@ -50,6 +57,7 @@
 
   let todosIndex: TodoItemDto[] = [];
   let todosLoadedAt = 0;
+  let todosRequestId = 0;
   const TODOS_INDEX_TTL_MS = 60_000;
   const SEARCH_EVENTS_TTL_MS = 5 * 60_000;
   const GLOBAL_SEARCH_PAST_YEARS = 5;
@@ -58,8 +66,8 @@
 
   $: searchBusy = todosSearchBusy || eventSearchBusy;
 
-  $: isToday = sameDay(selectedDate, new Date());
-  $: header = isToday ? 'HEUTE' : formatGermanShortDate(selectedDate);
+  $: isToday = sameDay(selectedDate, now);
+  $: header = selectedDate.toLocaleDateString('de-DE',{weekday:'long', day:'numeric', month:'long'});
 
   function open() {
     onCreate();
@@ -104,20 +112,34 @@
 
   async function ensureTodosLoaded(force = false) {
     const fresh = !force && todosLoadedAt > 0 && Date.now() - todosLoadedAt < TODOS_INDEX_TTL_MS;
-    if (fresh || todosSearchBusy) return;
+    if (fresh || (!force && todosSearchBusy)) return;
 
+    const requestId = ++todosRequestId;
     todosSearchBusy = true;
     searchError = null;
     try {
       const data = await fetchTodos();
+      if (requestId !== todosRequestId) return;
       todosIndex = Array.isArray(data?.items) ? data.items : [];
       todosLoadedAt = Date.now();
     } catch (e: any) {
-      searchError = e?.message ? String(e.message) : 'Todos konnten nicht geladen werden.';
+      if (requestId === todosRequestId) searchError = e?.message ? String(e.message) : 'Todos konnten nicht geladen werden.';
     } finally {
-      todosSearchBusy = false;
+      if (requestId === todosRequestId) todosSearchBusy = false;
     }
   }
+
+  onMount(() => {
+    const invalidateTodos = () => {
+      todosRequestId++;
+      todosLoadedAt = 0;
+      todosSearchBusy = false;
+      todosIndex = [];
+      if (searchOpen) void ensureTodosLoaded(true);
+    };
+    window.addEventListener('todos-changed', invalidateTodos);
+    return () => window.removeEventListener('todos-changed', invalidateTodos);
+  });
 
   function globalSearchRange() {
     const now = new Date();
@@ -446,6 +468,8 @@
   $: daySuggestions = (suggestions ?? []).filter((s) => sameDayLocal(s.date, selectedDate));
 
   $: hasAnyItems = dayEvents.length > 0 || dayHolidays.length > 0 || daySuggestions.length > 0;
+  $: nextAvailable = isToday && !hasAnyItems
+    ? events.filter(e => Date.parse(e.startAt) > dayEnd.getTime()).sort((a,b) => Date.parse(a.startAt)-Date.parse(b.startAt))[0] : null;
 
   function fmtTime(iso: string) {
     const d = new Date(iso);
@@ -454,13 +478,13 @@
 
   function fmtTimeRange(startIso: string, endIso: string | null) {
     const start = fmtTime(startIso);
-    if (endIso) return `${start} - ${fmtTime(endIso)} Uhr`;
+    if (endIso) return `${start} – ${fmtTime(endIso)}`;
     return `${start} Uhr`;
   }
 
   function fmtHHMMRange(startHHMM: string, endHHMM?: string) {
     if (!startHHMM) return '';
-    if (endHHMM) return `${startHHMM} - ${endHHMM} Uhr`;
+    if (endHHMM) return `${startHHMM} – ${endHHMM}`;
     return `${startHHMM} Uhr`;
   }
 
@@ -473,17 +497,6 @@
     violet: 'bg-violet-400',
     sky: 'bg-sky-400',
     lime: 'bg-lime-400'
-  };
-
-  const textFg: Record<TagColorKey, string> = {
-    fuchsia: 'text-fuchsia-300',
-    cyan: 'text-cyan-300',
-    emerald: 'text-emerald-300',
-    amber: 'text-amber-200',
-    rose: 'text-rose-300',
-    violet: 'text-violet-300',
-    sky: 'text-sky-300',
-    lime: 'text-lime-300'
   };
 
   function yyyymmddLocal(d: Date) {
@@ -511,208 +524,59 @@
 
 
 <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-<div class="h-full flex flex-col min-h-0 px-6 md:px-8 py-3" on:click={agendaClick} on:keydown={agendaEscape}>
-  <div class="flex items-end justify-between gap-6 shrink-0">
-    <div class="agenda-heading">
-    <div class="grid">
-      {#key header}
-        <div
-          class="text-2xl md:text-3xl font-semibold tracking-wide col-start-1 row-start-1"
-          in:fly={{ y: 8, duration: 140 }}
-          out:fade={{ duration: 120 }}
-        >
-          {header}
-        </div>
-      {/key}
+<div class="agenda" class:actions-open={actionsExpanded} on:click={agendaClick} on:keydown={agendaEscape}>
+  <header>
+    <div class="agenda-title">
+      {#if isToday}<span class="today-label">Heute</span>{/if}
+      <h2>{header}</h2>
     </div>
-    <button class="agenda-toggle" type="button" bind:this={actionToggle}
-      aria-controls="day-agenda-actions" aria-expanded={actionsExpanded} aria-disabled={allowVoice && voiceActive}
+    <span class="count">{dayEvents.length} {dayEvents.length === 1 ? 'Termin' : 'Termine'}</span>
+    <button class="agenda-toggle" bind:this={actionToggle} type="button" aria-controls="day-agenda-actions"
+      aria-expanded={actionsExpanded} aria-disabled={allowVoice && voiceActive}
       aria-label={actionsExpanded ? 'Agenda-Aktionen ausblenden' : 'Agenda-Aktionen einblenden'}
-      title={voiceActive ? 'Die Sprachsteuerung ist aktiv' : actionsExpanded ? 'Aktionen ausblenden' : 'Aktionen einblenden'}
-      on:click|stopPropagation={toggleActions}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
-    </button>
-    </div>
-
-      <div class="agenda-actions fixed right-6 bottom-6 z-40 grid items-center justify-items-end gap-2" data-today-actions data-expanded={actionsExpanded}
-        id="day-agenda-actions" role="group" aria-label="Agenda-Aktionen" aria-hidden={!actionsExpanded} inert={!actionsExpanded}
-        bind:this={actionGroup} on:focusin={() => actionsFocused = true}
-        on:focusout={(event) => actionsFocused = event.relatedTarget instanceof Node && actionGroup.contains(event.relatedTarget)}>
-        <button
-          type="button"
-          class="col-start-2 row-start-1 h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
-          aria-label="Suche"
-          title="Termine und Todos suchen"
-          on:click|stopPropagation={openSearch}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
+      on:click|stopPropagation={toggleActions}><Ellipsis size={23}/></button>
+  </header>
+  <div class="agenda-list hover-scroll">
+    {#each dayHolidays as h (h.date + h.title)}
+      <div class="entry"><i class="stripe"></i><span class="when">Ganztägig</span><div><strong>{h.title}</strong><small>Feiertag</small></div></div>
+    {/each}
+    {#each dayEvents as e}
+      {@const ps = e.persons?.length ? e.persons : e.person ? [e.person] : []}
+      {@const color = e.tag?.color ?? ps[0]?.color}
+      {@const live = isToday && !e.allDay && e.endAt && Date.parse(e.startAt) <= now.getTime() && Date.parse(e.endAt) > now.getTime()}
+      {@const details = [isMultiDayEvent(e) ? fmtDateRange(e) : null, e.location, e.tag?.name, ps.map(p=>p.name).join(', '), e.source === 'outlook' ? 'Outlook' : null].filter(Boolean).join(' · ')}
+      <button type="button" class="entry" aria-label={e.source === 'outlook' ? e.title + ' - Outlook' : e.title} on:click|stopPropagation={() => onEdit(e)}>
+        <i class={'stripe ' + (dotBg[color as TagColorKey] ?? '')} style:background-color={isHexColor(color) ? color : undefined}></i>
+        <span class="when">{e.allDay ? 'Ganztägig' : fmtTimeRange(e.startAt,e.endAt)}
+          {#if live}<em>Jetzt</em>{/if}
+        </span>
+        <div class="entry-detail"><strong>{e.title} {#if e.recurrence?.freq}<Repeat2 size={14} aria-label="Wiederholung"/>{/if}</strong>{#if details}<small>{#if e.location}<MapPin size={14} aria-hidden="true"/>{/if}<span>{details}</span></small>{/if}</div>
+        <span class="entry-more" aria-hidden="true"><EllipsisVertical size={18}/></span>
+      </button>
+    {/each}
+    {#each daySuggestions as s (s.suggestionKey)}
+      <div class="suggestion-row">
+        <button type="button" class="entry suggested" aria-label={'Vorschlag übernehmen: ' + s.title} on:click|stopPropagation={() => onCreateFromSuggestion?.(s)}>
+          <i class="stripe"></i><span class="when">{s.allDay ? 'Ganztägig' : fmtHHMMRange(s.startTime ?? '',s.endTime)}</span>
+          <div class="entry-detail"><strong>{s.title}</strong><small>{['Vorschlag',s.location,s.tag?.name,(s.persons?.length ? s.persons : s.person ? [s.person] : []).map(p=>p.name).join(', ')].filter(Boolean).join(' · ')}</small></div>
         </button>
-        <button
-          type="button"
-          class="col-start-2 row-start-2 dashbo-primary h-14 w-14 rounded-2xl active:scale-95 backdrop-blur-md text-3xl font-semibold transition-all duration-150"
-          aria-label="Neuen Termin"
-          on:click|stopPropagation={open}
-        >
-          +
-        </button>
-        {#if allowVoice}<div class="col-start-1 row-start-3" bind:this={voiceAnchor}></div>{/if}
-        <a
-          href="/settings"
-          class="col-start-2 row-start-3 h-14 w-14 rounded-2xl bg-white/10 hover:bg-white/15 active:bg-white/20 active:scale-95 backdrop-blur-md transition-all duration-150 grid place-items-center"
-          aria-label="Settings"
-          on:click|stopPropagation
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-        </a>
+        <button type="button" class="dismiss" aria-label="Vorschlag ignorieren" on:click|stopPropagation={() => onDismissSuggestion?.(s)}><X size={18}/></button>
       </div>
+    {/each}
+    {#if !hasAnyItems}
+      <p class="empty">Für diesen Tag sind keine Termine eingetragen.</p>
+      {#if nextAvailable}<button type="button" class="entry" on:click|stopPropagation={() => onSelectDate?.(new Date(nextAvailable.startAt))}>
+        <i class="stripe"></i><span class="when">Als Nächstes</span><div><strong>{nextAvailable.title}</strong><small>{formatGermanShortDate(new Date(nextAvailable.startAt))}</small></div>
+      </button>{/if}
+    {/if}
   </div>
-
-  <div class="mt-2 flex-1 min-h-0 overflow-hidden">
-    <div class="grid h-full">
-      {#key selectedDate.toDateString()}
-        <div class="col-start-1 row-start-1 h-full" in:fade={{ duration: 180 }} out:fade={{ duration: 160 }}>
-          <div class="hover-scroll h-full overflow-y-auto pr-1">
-            {#if !hasAnyItems}
-              <div class="text-white/60 text-sm">Keine Termine.</div>
-            {:else}
-              <div class="flex flex-wrap gap-x-6 gap-y-2 items-start">
-                {#each daySuggestions as s (s.suggestionKey)}
-                  {@const ps = s.persons && s.persons.length > 0 ? s.persons : s.person ? [s.person] : []}
-                  <div class="relative group/sugg" in:fly={{ y: 4, duration: 120 }}>
-                    <button
-                      type="button"
-                      class="flex items-center gap-2 max-w-full px-3 py-2 pr-10 rounded-2xl border border-dashed border-violet-400/40 bg-violet-500/10 text-left hover:bg-violet-500/15 active:bg-violet-500/20 transition"
-                      on:click|stopPropagation={() => onCreateFromSuggestion?.(s)}
-                      aria-label="Vorschlag übernehmen"
-                    >
-                      <div class="h-3 w-3 rounded-full border border-dashed border-violet-300/70 shrink-0"></div>
-                      <div class="min-w-0">
-                        <div class="flex items-center gap-2 min-w-0">
-                          <div class="text-base md:text-lg font-semibold leading-tight truncate">{s.title}</div>
-                          <div class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-200/90 border border-violet-400/30 font-semibold">Vorschlag</div>
-                        </div>
-                        <div class="text-white/50 text-xs leading-tight">
-                          {#if s.allDay}
-                            Ganztägig
-                          {:else if s.startTime}
-                            {fmtHHMMRange(s.startTime, s.endTime)}
-                          {:else}
-                            Uhrzeit wie üblich
-                          {/if}
-                          {#if s.location} · {s.location}{/if}
-                          {#if s.tag} · {s.tag.name}{/if}
-                          {#if ps.length > 0}
-                            {' · '}
-                            {#each ps as p, i (p.id)}
-                              {#if i > 0}, {/if}
-                              <span class={`${textFg[p.color as TagColorKey] ?? 'text-white/70'} font-medium`}>{p.name}</span>
-                            {/each}
-                          {/if}
-                        </div>
-                      </div>
-                    </button>
-                    <!-- Dismiss button -->
-                    <button
-                      type="button"
-                      class="absolute top-1/2 -translate-y-1/2 right-2 h-6 w-6 rounded-full bg-white/5 hover:bg-red-500/20 active:bg-red-500/30 transition flex items-center justify-center text-white/40 hover:text-red-400 opacity-0 group-hover/sugg:opacity-100"
-                      on:click|stopPropagation={() => onDismissSuggestion?.(s)}
-                      aria-label="Vorschlag ignorieren"
-                      title="Ignorieren"
-                    >
-                      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
-                  </div>
-                {/each}
-
-                {#each dayHolidays as h (h.date + ':' + h.title)}
-                  <div class="flex items-center gap-2 max-w-full" in:fly={{ y: 4, duration: 120 }}>
-                    <div class="h-3 w-3 rounded-full border border-white/50 shrink-0"></div>
-                    <div class="min-w-0">
-                      <div class="text-base md:text-lg font-semibold leading-tight truncate">{h.title}</div>
-                      <div class="text-white/50 text-xs leading-tight">Feiertag · Ganztägig</div>
-                    </div>
-                  </div>
-                {/each}
-
-                {#each dayEvents as e}
-                  {@const isOutlook = e.source === 'outlook'}
-                  {@const ps = e.persons && e.persons.length > 0 ? e.persons : e.person ? [e.person] : []}
-                  {@const p0 = ps[0]}
-                  <button
-                    type="button"
-                    class={`flex items-center gap-2 max-w-full text-left relative rounded-xl px-3 py-1.5 transition ${
-                      isOutlook
-                        ? 'border border-cyan-300/25 bg-cyan-500/10 cursor-default hover:bg-cyan-500/14'
-                        : 'hover:bg-white/5 active:bg-white/10'
-                    }`}
-                    title={isOutlook ? 'Aus Outlook synchronisiert' : e.source === 'web' ? 'Termin im Familien-Webkalender bearbeiten' : 'Termin bearbeiten'}
-                    aria-label={isOutlook ? `${e.title} - Outlook` : e.title}
-                    on:click|stopPropagation={() => onEdit(e)}
-                    in:fly={{ y: 4, duration: 120 }}
-                  >
-                    <div
-                      class={`h-3 w-3 rounded-full shrink-0 ${
-                        e.tag
-                          ? isHexColor(e.tag.color)
-                            ? 'bg-transparent'
-                            : dotBg[e.tag.color as TagColorKey] ?? 'bg-white/25'
-                          : p0
-                            ? dotBg[p0.color as TagColorKey] ?? 'bg-white/25'
-                            : 'bg-white/25'
-                      }`}
-                      style={e.tag && isHexColor(e.tag.color) ? `background-color: ${e.tag.color}` : ''}
-                    ></div>
-                    <div class="min-w-0 relative">
-                      <div>
-                        <div class="flex items-center gap-1.5 min-w-0">
-                          <span class="text-base md:text-lg font-semibold leading-tight truncate">{e.title}</span>
-                          {#if isOutlook}
-                            <span class="shrink-0 inline-flex items-center gap-1 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-cyan-100/90">
-                              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <rect x="3" y="11" width="18" height="10" rx="2" />
-                                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                              </svg>
-                              Outlook
-                            </span>
-                          {/if}
-                          {#if e.recurrence?.freq}
-                            <svg
-                              class="shrink-0 text-white/50"
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="2"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              aria-label="Wiederholung"
-                            >
-                              <path d="M21 12a9 9 0 1 1-3-6.7" />
-                              <path d="M21 3v6h-6" />
-                            </svg>
-                          {/if}
-                        </div>
-
-                        <div class="text-white/50 text-xs leading-tight">{#if isMultiDayEvent(e)}{fmtDateRange(e)} · {/if}{#if e.allDay}Ganztägig{:else}{fmtTimeRange(e.startAt, e.endAt)}{/if}{#if e.location} · {e.location}{/if}{#if e.tag} · {e.tag.name}{/if}{#if ps.length > 0} · {#each ps as p, i (p.id)}{#if i > 0},{/if}<span class={`${textFg[p.color as TagColorKey] ?? 'text-white/70'} font-medium ${i > 0 ? 'pl-0.5' : ''}`}>{p.name}</span>{/each}{/if}</div>
-                      </div>
-                    </div>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        </div>
-      {/key}
-    </div>
+  <div class="agenda-actions" data-today-actions data-expanded={actionsExpanded} id="day-agenda-actions"
+    role="group" aria-label="Agenda-Aktionen" aria-hidden={!actionsExpanded} inert={!actionsExpanded}
+    bind:this={actionGroup} on:focusin={() => actionsFocused = true}
+    on:focusout={(event) => actionsFocused = event.relatedTarget instanceof Node && actionGroup.contains(event.relatedTarget)}>
+    <button type="button" aria-label="Suche" title="Termine und Aufgaben suchen" on:click|stopPropagation={openSearch}><Search size={22}/></button>
+    <button type="button" class="dashbo-primary" aria-label="Neuen Termin" title="Neuen Termin" on:click|stopPropagation={open}><Plus size={24}/></button>
+    {#if allowVoice}<div bind:this={voiceAnchor}></div>{/if}
   </div>
 </div>
 
@@ -745,23 +609,40 @@
   </SideSheet>
 {/if}
 {#if selectedTodo}
-  <TodoModal open mode="edit" item={selectedTodo} {tone} onClose={() => selectedTodo = null} onSaved={() => {void ensureTodosLoaded(true); window.dispatchEvent(new CustomEvent('todos-changed'));}} />
+  <TodoModal open mode="edit" item={selectedTodo} {tone} onClose={() => selectedTodo = null} onSaved={() => window.dispatchEvent(new Event('todos-changed'))} />
 {/if}
 
 <style>
-  .agenda-heading { display:flex; align-items:center; gap:2px; }
-  .agenda-toggle { display:grid; place-items:center; width:44px; height:44px; padding:0; border-radius:50%; color:inherit; touch-action:manipulation; }
-  .agenda-toggle svg { width:25px; height:25px; padding:2px; border-radius:50%; background:color-mix(in srgb,currentColor 10%,transparent); opacity:.78; transition:transform 180ms ease, opacity 150ms ease; }
-  .agenda-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
-  .agenda-toggle[aria-disabled=true] svg { opacity:.42; }
-  .agenda-toggle:not([aria-disabled=true]):hover svg, .agenda-toggle:focus-visible svg { opacity:1; }
-  .agenda-toggle:focus-visible { outline:2px solid currentColor; outline-offset:-4px; }
-  .agenda-actions { opacity:0; visibility:hidden; transform:translateY(6px); pointer-events:none; transition:opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms; }
-  .agenda-actions[data-expanded=true] { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
-  .agenda-actions[data-expanded=true] > button,
-  .agenda-actions[data-expanded=true] > a,
-  .agenda-actions[data-expanded=true] > div { pointer-events:auto; }
-  @media (prefers-reduced-motion: reduce) {
-    .agenda-actions, .agenda-actions[data-expanded=true], .agenda-toggle svg { transform:none; transition:none; }
+  .agenda {min-height:0;display:grid;grid-template:auto minmax(0,1fr) / minmax(0,1fr);position:relative;}
+  .agenda.actions-open {grid-template-columns:minmax(0,1fr) 60px;column-gap:12px;}
+  header {grid-area:1/1;display:flex;align-items:center;gap:8px;min-width:0;}
+  .agenda-title {display:flex;align-items:baseline;gap:9px;min-width:0;flex:1;flex-wrap:wrap;}
+  h2 {margin:0;font-size:clamp(.98rem,1.35vw,1.3rem);font-weight:600;letter-spacing:-.02em;line-height:1.15;}
+  .today-label {font-size:.76rem;font-weight:650;color:var(--hub-highlight);}
+  .count,.when,.empty,.entry small {font-size:.8rem;color:var(--hub-muted);font-weight:450;}
+  .agenda-toggle,.agenda-actions button,.dismiss {display:grid;place-items:center;min-width:60px;min-height:60px;border-radius:12px;}
+  .agenda-toggle:hover,.agenda-toggle[aria-expanded=true],.agenda-actions button:not(.dashbo-primary) {background:var(--hub-hover);}
+  .agenda-actions {display:none;}
+  .agenda-actions[data-expanded=true] {grid-area:1/2 / 3/3;align-self:center;display:grid;justify-items:center;gap:4px;}
+  @media (prefers-reduced-motion:no-preference) {
+    .agenda-actions[data-expanded=true] {transition:opacity 160ms ease;}
+    @starting-style { .agenda-actions[data-expanded=true] {opacity:0;} }
   }
+  .agenda-actions :global(.voice-anchor),.agenda-actions :global(.surface:not(.floating)) {width:60px;height:60px;}
+  .agenda-list {grid-area:2/1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin;scrollbar-gutter:auto;}
+  .entry {width:100%;display:grid;grid-template-columns:4px clamp(76px,9vw,140px) minmax(0,1fr) auto;gap:clamp(7px,1vw,18px);align-items:center;text-align:left;min-height:64px;flex:none;padding:8px 12px;background:var(--hub-hover);border:1px solid var(--hub-line);border-radius:11px;}
+  .entry-more {display:grid;place-items:center;width:32px;height:32px;color:var(--hub-muted);}
+  button.entry:hover,.dismiss:hover {background:var(--hub-active);}
+  .stripe {width:4px;height:100%;min-height:28px;border-radius:4px;}
+  .stripe:not([class*="bg-"]) {background-color:var(--hub-highlight);}
+  .entry strong {display:block;font-size:1rem;font-weight:600;letter-spacing:-.013em;overflow-wrap:anywhere;}
+  .entry strong :global(svg) {display:inline;vertical-align:middle;}
+  .entry small {display:flex;align-items:center;gap:6px;line-height:1.35;margin-top:4px;overflow-wrap:anywhere;}
+  .entry small :global(svg) {flex:none;}
+  .when {font-variant-numeric:tabular-nums;}
+  .when em {display:block;color:var(--hub-highlight);font-style:normal;font-weight:650;}
+  .empty {padding:8px 0;}
+  .suggestion-row {display:flex;gap:4px;align-items:stretch;}
+  .suggested {border-style:dashed;}
+  @media(max-width:600px){.agenda.actions-open {column-gap:5px;} .count {display:none;} .entry {grid-template-columns:3px minmax(60px,.6fr) minmax(0,1fr) auto;padding:7px;gap:5px;} .agenda-title {gap:4px;}}
 </style>

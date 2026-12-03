@@ -32,6 +32,7 @@
     | {name:'dismiss_music_offer'; args:Record<string,never>}
     | {name:'cancel_dictation'; args:Record<string,never>}
     | {name:'play_music'; args:{mode:'play'|'suggest';other:boolean;artist:string|null;genre:string|null;album:string|null;room:string|null;year:number|null;category:'new'|'crates'|null;crateName:string|null}}
+    | {name:'no_command'; args:Record<string,never>}
     | {name:'clarify'; args:{question:string}};
   type Reply = {transcript:string; action:Action};
   type Turn = {role:'user'|'assistant';content:string};
@@ -71,6 +72,7 @@
   let openedAutomatically = false;
   let replyHint = '';
   const openedQuestions = new Set<string>();
+  const maxAutomaticReplies = 3;
   let pcmSetup: AbortController | null = null;
   let pcmCapture: VoicePcmCapture | null = null;
   let wakeListener: AbortController | null = null;
@@ -288,6 +290,10 @@
     return dashboardVisible && !document.hidden && !navigating && !!session && getStoredToken() === session &&
       profileId === conversationProfile && (!wakeTurn || wakeSessionValid());
   }
+  function endWithoutCommand(message = 'Kein Sprachauftrag erkannt.') {
+    cancel();
+    notify(message, 'info');
+  }
   async function say(text: string, current: number, question: boolean) {
     const device = audioContext;
     if (!device) throw new Error('Sprachausgabe nicht verfügbar.');
@@ -307,7 +313,7 @@
       if (current !== revision || output !== source) return;
       source.disconnect(); allowOutputToDrain(); output = null; stopMeter();
       onActivity();
-      if (question && awaitingReply && sameConversation() && !openedQuestions.has(text)) {
+      if (question && awaitingReply && sameConversation() && openedQuestions.size < maxAutomaticReplies && !openedQuestions.has(text)) {
         openedQuestions.add(text);
         void start(true);
       } else {
@@ -320,6 +326,10 @@
   }
   async function respond(message: string, variant: ToastVariant, current: number) {
     if (current !== revision) return;
+    if (awaitingReply && openedQuestions.has(message)) {
+      endWithoutCommand();
+      return;
+    }
     const feedback = notify(message, variant, true);
     phase = 'speaking';
     replyHint = '';
@@ -424,7 +434,7 @@
     phase = 'processing';
     const currentTurn = () => current === revision && sameConversation();
     try {
-      if (typeof input !== 'string' && !input.size) throw new Error('Die Aufnahme enthält keinen Ton.');
+      if (typeof input !== 'string' && !input.size) { endWithoutCommand(); return; }
       const request = typeof input === 'string' ? {typedAnswer:input} : {audio:await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1]);
@@ -441,6 +451,7 @@
       if (!currentTurn()) return;
       phase = 'acting';
       const {action} = reply;
+      if (action.name === 'no_command') { endWithoutCommand(); return; }
       if (action.name!=='control_hue' && action.name!=='hue_prompt_reply') recentHue=null;
       if (pendingHue) {
         if (pendingHue !== huePrompt || action.name !== 'hue_prompt_reply') return;
@@ -453,7 +464,7 @@
         if (pending !== calendarPrompt) return;
         const choice = action.name === 'calendar_prompt_reply' ? matchSpokenCalendarAnswer(action.args.answer, pending) : null;
         if (choice !== null) await answerCalendarPrompt(choice, current);
-        else await showCalendarStep(pending, current);
+        else endWithoutCommand();
         return;
       }
       awaitingReply = false;
@@ -560,16 +571,16 @@
     const recording = () => current === revision && (pcmCapture !== null || recorder?.state === 'recording');
     timer = setTimeout(() => {
       if (!recording()) return;
-      if (openedAutomatically && (!automatic || !detector?.heard)) discardRecording('Antwortzeit abgelaufen.');
+      if (openedAutomatically && (!automatic || !detector?.heard)) endWithoutCommand('Antwortzeit abgelaufen.');
       else if (!automatic || detector?.heard) finishRecording();
-      else discardRecording('Das Aufnahmelimit von 45 Sekunden ist erreicht.');
+      else endWithoutCommand('Das Aufnahmelimit von 45 Sekunden ist erreicht.');
     },45000);
     if (!automatic && !openedAutomatically) return;
     detector = monitorSpeech(device, source, {
       progress: fraction => { pauseProgress = fraction; },
       end: result => {
         if (!recording()) return;
-        if (result === 'discard') discardRecording('Ich habe keine Sprache gehört.');
+        if (result === 'discard') endWithoutCommand('Keine Sprache erkannt.');
         else if (automatic) finishRecording();
       },
       unavailable: () => {
@@ -835,13 +846,13 @@
 </MicrophoneButton>
 <div use:portal class="voice-status">
   {#if toastText && !awaitingReply && !calendarPrompt}
-    <p role="status" aria-live="polite" aria-atomic="true" data-voice-toast={toastVariant}>{toastText}{#if toastAudioFailed}<small>Sprachausgabe nicht verfügbar.</small>{/if}</p>
+    <p class="voice-gradient" role="status" aria-live="polite" aria-atomic="true" data-voice-toast={toastVariant}>{toastText}{#if toastAudioFailed}<small>Sprachausgabe nicht verfügbar.</small>{/if}</p>
   {/if}
 </div>
 
 <style>
   .voice-status { position: fixed; left: 50%; bottom: max(24px,env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(440px, 72vw); z-index: 210; pointer-events: none; }
-  .voice-status p { margin: 0; padding: 10px 16px; border: 1px solid #ffffff36; border-radius: 12px; background: url('../assets/dialog-grain.png') 0 0 / 80px 80px, rgb(37 37 37 / 78%); color: #f5f5f5; box-shadow: 0 5px 20px #0005; backdrop-filter: blur(18px) saturate(45%); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+  .voice-status p { margin: 0; padding: 10px 16px; border: 1px solid #ffffff36; border-radius: 12px; color: #f5f5f5; box-shadow: 0 5px 20px #0005; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
   .voice-status p[data-voice-toast=error] { border-color: #efb4b17a; }
   .voice-status small { display: block; margin-top: 3px; color: #dec9c9; }
   @media (max-width: 720px) { .voice-status { left: max(12px,env(safe-area-inset-left)); transform: none; max-width: calc(100vw - 172px); } }

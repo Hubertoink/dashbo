@@ -1,10 +1,15 @@
 <script lang="ts">
-  import ExpandIcon from "./ExpandIcon.svelte";
+  import Maximize2 from '@lucide/svelte/icons/maximize-2';
+  import Minimize2 from '@lucide/svelte/icons/minimize-2';
   import { onMount } from 'svelte';
   import { fetchTodos, updateTodo, type TodoItemDto } from '$lib/api';
   import { isDesktop } from '$lib/desktop';
   import { preferredTaskSource, taskProviderWarning, taskSources } from '$lib/taskSources';
   import TodoModal from '$lib/components/TodoModal.svelte';
+  import ClipboardCheck from '@lucide/svelte/icons/clipboard-check';
+  import Plus from '@lucide/svelte/icons/plus';
+  import Check from '@lucide/svelte/icons/check';
+  import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 
   export let variant: 'panel' | 'plain' = 'panel';
   export let expanded = false;
@@ -36,17 +41,21 @@
   const TODOS_CACHE_TTL_MS = 5 * 60 * 1000;
 
   const HIDE_COMPLETED_AFTER_MS = 2 * 24 * 60 * 60 * 1000; // 2 Tage
+  let loadId = 0;
 
   async function load(showLoading = true) {
+    const requestId = ++loadId;
     if (showLoading) loading = true;
     error = null;
     try {
       const r = await fetchTodos();
+      if (requestId !== loadId) return;
       listName = r.listName;
       listNames = Array.isArray(r.listNames) ? r.listNames : [];
       items = r.items;
       error = taskProviderWarning(r) || null;
       const sources = await taskSources(r);
+      if (requestId !== loadId) return;
       availableConnections = [DASHBO_TODO_CONNECTION, ...sources.map(c => ({
         id: c.id, label: c.displayName || c.email || `Outlook ${c.id}`, color: c.color, preferred: c.preferred
       }))];
@@ -62,9 +71,9 @@
         }
       }
     } catch (e: any) {
-      error = e?.message || 'Fehler beim Laden';
+      if (requestId === loadId) error = e?.message || 'Fehler beim Laden';
     } finally {
-      loading = false;
+      if (requestId === loadId) loading = false;
     }
   }
 
@@ -140,6 +149,8 @@
     const nowTs = Date.now();
     return nowTs - completedTs <= HIDE_COMPLETED_AFTER_MS;
   });
+
+  $: multipleSources = new Set(visibleItems.map((item) => item.connectionId)).size > 1;
 
   $: containerClass =
     variant === 'plain' ? 'text-white' : 'rounded-lg bg-white/5 p-3 text-white';
@@ -260,74 +271,92 @@
   });
 </script>
 
-<div class="{containerClass} {showDetails ? 'flex-1 flex flex-col min-h-0' : ''}">
-  <div class="mb-2 flex items-center justify-between">
-    <div class="text-base font-semibold">To Do</div>
-    <div class="flex items-center gap-1">
+<div class="todo {containerClass} {showDetails ? 'flex-1 flex flex-col min-h-0' : ''}">
+  <div class="todo-head">
+    <h3><ClipboardCheck size={19} aria-hidden="true" /> To Do</h3>
+    <div class="todo-tools">
       {#if onToggleExpand}
         <button
           type="button"
-          class="p-1 rounded text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+          class="widget-icon-button"
           on:click|stopPropagation={onToggleExpand}
           aria-expanded={expanded} aria-label={expanded ? 'Aufgaben verkleinern' : 'Aufgaben vergrößern'}
           title={expanded ? 'Verkleinern' : 'Vergrößern'}
         >
-          <ExpandIcon {expanded} />
+          {#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}
         </button>
       {/if}
 
       {#if showAddButton}
         <button
           type="button"
-          class="p-1 rounded text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+          class="widget-icon-button"
           on:click|stopPropagation={openCreate}
           title="ToDo hinzufügen"
           aria-label="ToDo hinzufügen"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
+          <Plus size={18} />
         </button>
       {/if}
     </div>
   </div>
-    <div data-widget-scroll class="space-y-2 {showDetails ? 'flex-1 overflow-y-auto hover-scroll' : ''}">
+    <div data-widget-scroll class="todo-list {showDetails ? 'flex-1 overflow-y-auto hover-scroll' : ''}">
       {#if error}<p role="status" class="text-sm text-amber-200">{error}</p>{/if}
       {#if visibleItems.length === 0}
-        <div class="text-white/50 text-sm">Keine ToDos</div>
+        <div class="text-white/50 text-sm py-2">Keine ToDos</div>
       {:else}
         {#each showDetails ? visibleItems : visibleItems.slice(0, compact ? 3 : 5) as item (`${item.connectionId}:${item.listId}:${item.taskId}`)}
           {@const key = `${item.connectionId}:${item.listId}:${item.taskId}`}
           {@const dueLabel = formatDue(item.dueAt)}
-          <div class="flex items-center gap-2">
+          <div class="todo-row">
             <button
-              class="h-6 w-6 rounded border border-white/30 flex items-center justify-center"
+              class="check"
+              class:done={item.completed}
               on:click={() => toggleCompleted(item)}
               disabled={saving.has(key)}
               aria-label="Toggle completed"
+              aria-pressed={item.completed}
             >
-              {#if item.completed}
-                <span class="text-sm">✓</span>
-              {/if}
+              <span>{#if item.completed}<Check size={14} strokeWidth={3} />{/if}</span>
             </button>
 
-            <div
-              class={`h-2.5 w-2.5 rounded-full ${connectionColorClass(item.color)}`}
-              title={item.connectionLabel}
-            ></div>
+            {#if multipleSources}
+              <i class={`source ${connectionColorClass(item.color)}`} title={item.connectionLabel}></i>
+            {/if}
 
             <button
-              class={`flex-1 text-left text-base truncate ${item.completed ? 'line-through opacity-60' : ''}`}
+              class={`title ${item.completed ? 'line-through opacity-60' : ''}`}
               on:click={() => openEdit(item)}
               title={item.title}
             >
-              {item.title}{dueLabel ? ` (${dueLabel})` : ''}
+              {item.title}{#if dueLabel}<small> ({dueLabel})</small>{/if}
+            </button>
+
+            <button type="button" class="more" aria-label={`${item.title} bearbeiten`} title="Bearbeiten" on:click={() => openEdit(item)}>
+              <EllipsisVertical size={16} />
             </button>
           </div>
         {/each}
       {/if}
     </div>
 </div>
+
+<style>
+  .todo-head {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;}
+  .todo-head h3 {display:flex;align-items:center;gap:10px;margin:0;font-size:1rem;font-weight:600;}
+  .todo-tools {display:flex;align-items:center;gap:4px;}
+  .todo-list {display:flex;flex-direction:column;}
+  .todo-row {display:flex;align-items:center;gap:6px;min-height:44px;}
+  .todo-row + .todo-row {border-top:1px solid rgb(255 255 255 / 9%);}
+  .check {display:grid;place-items:center;width:36px;height:40px;margin-left:-8px;flex:none;}
+  .check span {display:grid;place-items:center;width:19px;height:19px;border-radius:5px;border:1.5px solid rgb(255 255 255 / 45%);}
+  .check.done span {border-color:transparent;background:var(--dashbo-accent, #8b7fd1);}
+  .source {width:8px;height:8px;border-radius:50%;flex:none;}
+  .title {flex:1;min-width:0;min-height:40px;text-align:left;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .title small {margin-left:.3em;font-size:.85em;opacity:.6;}
+  .more {display:grid;place-items:center;width:32px;height:40px;margin-right:-8px;flex:none;border-radius:8px;color:rgb(255 255 255 / 50%);}
+  .more:hover {color:white;background:rgb(255 255 255 / 8%);}
+</style>
 
 <TodoModal
   open={modalOpen}

@@ -17,6 +17,13 @@
   background-color: var(--dashbo-accent);
   border: 1px solid color-mix(in srgb, var(--dashbo-accent-ink) 30%, transparent);
 }
+.voice-gradient {
+  background:
+    url('./lib/assets/dialog-grain.png') 0 0 / 80px 80px repeat,
+    radial-gradient(ellipse at 2% 5%, #7766a1 0%, transparent 62%),
+    radial-gradient(ellipse at 95% 100%, #286579 0%, transparent 66%),
+    linear-gradient(125deg, #39304d, #282844 57%, #39304e);
+}
 .dashbo-primary:hover:enabled { box-shadow: inset 0 0 0 2px var(--dashbo-accent-ink); }
 .dashbo-switch-on { background-color: color-mix(in srgb, var(--dashbo-accent) 78%, #202626); }
 .dashbo-selected-day { background-color: color-mix(in srgb, var(--dashbo-accent) 22%, transparent); }
@@ -28,6 +35,21 @@
 .dashboard-tone-dark .dashbo-today-ring { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dashbo-accent) 65%, #111); }
 .dashbo-accent-dot { background-color: var(--dashbo-accent-light); }
 .dashbo-preview-ring { --tw-ring-color: var(--dashbo-accent-light); }
+.widget-icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  transition: background-color 120ms;
+}
+@media (hover: hover) {
+  .widget-icon-button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+}
 :where(button, a, input, select, textarea):focus-visible {
   outline: 2px solid var(--dashbo-accent-light);
   outline-offset: 2px;
@@ -37,6 +59,13 @@ html,
 body {
   height: 100%;
 }
+
+:root[data-window-bar="window"] { --window-bar-height:32px; }
+:root[data-window-bar="window"] body { padding-top:var(--window-bar-height); }
+:root[data-window-bar="window"] .h-screen { height:calc(100vh - var(--window-bar-height)); }
+:root[data-window-bar="window"] .min-h-screen { min-height:calc(100vh - var(--window-bar-height)); }
+:root[data-window-bar="window"] .fixed.inset-0,
+:root[data-window-bar="window"] .sticky.top-0 { top:var(--window-bar-height); }
 
 /* A constant gutter keeps the content still when the pointer enters the scroll area. */
 .hover-scroll {
