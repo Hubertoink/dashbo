@@ -31,7 +31,9 @@ FIXTURE = r"""
   const tracks = [];
   const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async constraints => {
-    const stream = await capture(constraints);
+    // Voice processing can suppress the fixture's continuous sine wave as noise.
+    const stream = await capture({...constraints, audio:{...constraints.audio,
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
     tracks.push(...stream.getAudioTracks());
     return stream;
   };
@@ -74,7 +76,7 @@ FIXTURE = r"""
       activate(await waitFor('[aria-label="Agenda-Aktionen einblenden"]'));
       activate(await waitFor('#day-agenda-actions[data-expanded=true] [aria-label="Sprachsteuerung starten"]'));
       const stop = await waitFor('[data-voice-phase=listening]');
-      await sleep(2000);
+      await sleep(3500);
       activate(stop);
     } catch (error) { report('error', String(error)); }
   });
