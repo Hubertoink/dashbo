@@ -1,0 +1,27 @@
+name: Publish verified Dashbohub web build
+on:
+  push:
+    branches: [deploy/web-1796309053712]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the tested archive and publish the frontend
+        working-directory: web-release
+        run: |
+          echo 'd85fb51e30447d8f6c18b594771565f86d888b43c90e9d13b858070236e2d22a  site.zip' | sha256sum --check
+          unzip -q site.zip -d site
+          chmod -R a+rX site
+          docker build --tag ghcr.io/hubertoink/dashbo-frontend:web-1796309053712 .
+          docker push ghcr.io/hubertoink/dashbo-frontend:web-1796309053712
