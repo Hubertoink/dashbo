@@ -73,8 +73,7 @@ FIXTURE = r"""
   }
   window.addEventListener('load', async () => {
     try {
-      activate(await waitFor('[aria-label="Agenda-Aktionen einblenden"]'));
-      activate(await waitFor('#day-agenda-actions[data-expanded=true] [aria-label="Sprachsteuerung starten"]'));
+      activate(await waitFor('[aria-label="Sprachsteuerung starten"]'));
       const stop = await waitFor('[data-voice-phase=listening]');
       await sleep(3500);
       activate(stop);
