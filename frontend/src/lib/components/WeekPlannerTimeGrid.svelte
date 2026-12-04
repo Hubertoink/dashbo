@@ -1,6 +1,5 @@
 <script lang="ts">
   import { pushToast } from '$lib/stores/toast';
-  import DeleteEventSheet from "./DeleteEventSheet.svelte";
   import { onDestroy, onMount } from 'svelte';
   import type { EventDto, HolidayDto, TagColorKey, TodoItemDto } from '$lib/api';
   import { deleteEvent, updateEvent } from '$lib/api';
@@ -264,33 +263,21 @@
   const gridHeightPx = totalMinutes * config.pxPerMinute;
   const hours: number[] = Array.from({ length: config.endHour - config.startHour + 1 }, (_, i) => config.startHour + i);
 
-  let deleteConfirmEvent: EventDto | null = null;
   let deleting = false;
-  let deleteError: string | null = null;
 
-  function requestDelete(event: EventDto) {
-    if (isOutlookEvent(event)) return;
-    deleteError = null;
-    deleteConfirmEvent = event;
-  }
-
-  async function confirmDelete(scope: 'series' | 'occurrence' = 'series') {
-    if (!deleteConfirmEvent || deleting) return;
+  async function deletePlannerEvent(event: EventDto) {
+    if (deleting || isOutlookEvent(event)) return;
     deleting = true;
-    deleteError = null;
     try {
-      await deleteEvent(deleteConfirmEvent, {scope, occurrenceStartAt: deleteConfirmEvent.startAt});
-      deleteConfirmEvent = null;
+      await deleteEvent(event, event.recurrence?.freq
+        ? { scope: 'occurrence', occurrenceStartAt: event.startAt }
+        : { scope: 'series' });
       onEventDeleted();
     } catch (err) {
-      deleteError = err instanceof Error ? err.message : 'Termin konnte nicht gelöscht werden.';
+      pushToast(err instanceof Error ? err.message : 'Termin konnte nicht gelöscht werden.', 'error');
     } finally {
       deleting = false;
     }
-  }
-
-  function cancelDelete() {
-    deleteConfirmEvent = null;
   }
 
   // Drag & Drop state
@@ -1007,10 +994,11 @@
                 {#if !isOutlook}
                   <button
                     type="button"
-                    class="absolute top-1 right-1 h-6 w-6 rounded-md bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-rose-300"
-                    aria-label="Termin löschen"
-                    title="Löschen"
-                    on:click|stopPropagation={() => requestDelete(e)}
+                    class="absolute top-1 right-1 h-6 w-6 rounded-md bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-red-400"
+                    aria-label={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+                    title={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+                    disabled={deleting}
+                    on:click|stopPropagation={() => deletePlannerEvent(e)}
                   >
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                       <path
@@ -1236,10 +1224,11 @@
                 {#if !isCompact && !isDragging && !isOutlook}
                   <button
                     type="button"
-                    class="absolute top-1 right-1 h-7 w-7 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-rose-300"
-                    aria-label="Termin löschen"
-                    title="Löschen"
-                    on:click|stopPropagation={() => requestDelete(e)}
+                    class="absolute top-1 right-1 h-7 w-7 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-red-400"
+                    aria-label={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+                    title={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+                    disabled={deleting}
+                    on:click|stopPropagation={() => deletePlannerEvent(e)}
                   >
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                       <path
@@ -1380,8 +1369,3 @@
     background-color: rgba(255, 255, 255, 0.68) !important;
   }
 </style>
-
-{#if deleteConfirmEvent}
-  <DeleteEventSheet title={deleteConfirmEvent.title} saving={deleting} error={deleteError} onCancel={cancelDelete} onDelete={() => confirmDelete()}
-    onOccurrence={deleteConfirmEvent.recurrence?.freq ? () => confirmDelete('occurrence') : undefined} />
-{/if}

@@ -340,28 +340,27 @@
 
       </div>
 
-      <div>
-        <div class="text-sm text-white/80">Schriftart</div>
-        <div class="mt-2 grid grid-cols-2 gap-2">
-          {#each CLOCK_STYLE_OPTIONS as opt (opt.id)}
-            <button
-              type="button"
-              class="rounded-lg border px-3 py-2 text-left transition-colors {appFont === opt.id
-                ? 'dashbo-choice'
-                : 'border-white/10 bg-white/5 hover:bg-white/10'}"
-              aria-pressed={appFont === opt.id}
-              on:click={() => (appFont = opt.id)}
-              disabled={!authed || !settings}
-            >
-              <div class="text-2xl leading-none tabular-nums" data-app-font={opt.id}>Mo 12:34</div>
-              <div class="mt-1 text-xs text-white/60">{opt.label}</div>
-            </button>
-          {/each}
-        </div>
-
-        <p class="mt-2 text-xs text-white/50">Gilt für alle Ansichten in deinem Profil.</p>
-      </div>
     </div>
+  </WidgetSettingsCard>
+
+  <WidgetSettingsCard title="Schriftart" widgetKey="font" icon="" enabled showToggle={false}>
+    <div class="grid grid-cols-2 gap-2">
+      {#each CLOCK_STYLE_OPTIONS as opt (opt.id)}
+        <button
+          type="button"
+          class="rounded-lg border px-3 py-2 text-left transition-colors {appFont === opt.id
+            ? 'dashbo-choice'
+            : 'border-white/10 bg-white/5 hover:bg-white/10'}"
+          aria-pressed={appFont === opt.id}
+          on:click={() => (appFont = opt.id)}
+          disabled={!authed || !settings}
+        >
+          <div class="text-2xl leading-none tabular-nums" data-app-font={opt.id}>Mo 12:34</div>
+          <div class="mt-1 text-xs text-white/60">{opt.label}</div>
+        </button>
+      {/each}
+    </div>
+    <p class="mt-2 text-xs text-white/50">Gilt für alle Ansichten in deinem Profil.</p>
   </WidgetSettingsCard>
 
   <WidgetSettingsCard

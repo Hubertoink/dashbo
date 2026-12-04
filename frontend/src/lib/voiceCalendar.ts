@@ -48,6 +48,15 @@ function localTime(day: Date, value: string | null) {
   return instant;
 }
 
+function localEndTime(day: Date, value: string, start: Date, explicitEndDate: boolean) {
+  if (value === '24:00' || (value === '00:00' && !explicitEndDate && start > day)) {
+    const nextDay = new Date(day);
+    nextDay.setDate(nextDay.getDate() + 1);
+    return localTime(nextDay, '00:00');
+  }
+  return localTime(day, value);
+}
+
 export function dayEnd(day: Date) {
   const end = new Date(day);
   end.setDate(day.getDate() + 1);
@@ -165,7 +174,7 @@ export async function createVoiceEvent(args: VoiceEvent, expectedCalendar?: numb
   if (lastDay < day) throw new Error('Das Enddatum liegt vor dem Beginn.');
   if (!args.allDay && lastDay > day && args.endTime == null) throw new Error('Für einen mehrtägigen Termin mit Uhrzeit fehlt die Endzeit.');
   const start = args.allDay ? day : localTime(day, args.time);
-  const end = args.allDay ? dayEnd(lastDay) : args.endTime == null ? null : localTime(lastDay, args.endTime);
+  const end = args.allDay ? dayEnd(lastDay) : args.endTime == null ? null : localEndTime(lastDay, args.endTime, start, args.endDate != null);
   if (end && +end <= +start) throw new Error('Die Endzeit muss nach der Startzeit liegen.');
   const rule = recurrenceFields(args.recurrence, start);
   const calendar = await defaultFamilyCalendar();

@@ -99,6 +99,21 @@ test('all-day ranges include the local final day across spring DST, in either st
   }
 });
 
+test('spoken midnight closes the local end day, including year and daylight-saving boundaries', async () => {
+  const posts = writer(null);
+  for (const [date, endTime, endDate, expectedEnd] of [
+    ['2026-12-31', '24:00', null, '2026-12-31T23:00:00.000Z'],
+    ['2026-12-31', '00:00', null, '2026-12-31T23:00:00.000Z'],
+    ['2026-12-31', '00:00', '2027-01-01', '2026-12-31T23:00:00.000Z'],
+    ['2026-03-28', '24:00', '2026-03-29', '2026-03-29T22:00:00.000Z'],
+    ['2026-12-04', '22:00', null, '2026-12-04T21:00:00.000Z'],
+  ]) {
+    await createVoiceEvent({...appointment, date, time:'19:00', endTime, endDate}, null);
+    assert.equal(posts.at(-1).startAt, new Date(date + 'T19:00:00').toISOString());
+    assert.equal(posts.at(-1).endAt, expectedEnd);
+  }
+});
+
 test('timed multi-day weekly series and bounded monthly all-day series confirm the actual schedule', async () => {
   const calls = writer(44);
   const message = await createVoiceEvent({...appointment,time:'22:30',endTime:'07:15',endDate:'2026-03-29',
@@ -122,6 +137,7 @@ test('contradictory time ranges, nonexistent wall times and invalid rules never 
   const posts = writer(null);
   for (const patch of [
     {endDate:'2026-03-27'}, {allDay:true,time:'12:00'}, {endTime:'10:00'}, {endDate:'2026-03-29'},
+    {endTime:'24:01'}, {time:'24:00'},
     {endDate:'2026-03-29',endTime:'02:10'}, {endDate:'2026-02-31',endTime:'16:00'},
     {recurrence:{freq:'daily',interval:1,until:null}}, {recurrence:{freq:'weekly',interval:0,until:null}},
     {recurrence:{freq:'weekly',interval:1.5,until:null}},{recurrence:{freq:'weekly',interval:1,until:'2026-03-27'}},

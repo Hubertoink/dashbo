@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AuthScreen from '$lib/components/AuthScreen.svelte';
   import { goto } from '$app/navigation';
   import { register, setToken } from '$lib/api';
 
@@ -45,55 +46,22 @@
   }
 </script>
 
-<div class="min-h-screen bg-black text-white flex items-center justify-center p-6">
-  <div class="w-full max-w-lg rounded-3xl glass border border-white/10 p-6 md:p-8">
-    <div class="text-3xl font-semibold">Registrieren</div>
-    <div class="text-white/70 mt-1">Erstelle einen neuen Familien-Kalender (du bist danach Admin).</div>
-
-    <div class="mt-6 grid grid-cols-1 gap-3">
-      <input
-        class="h-12 rounded-xl bg-black/30 border-white/10"
-        placeholder="E-Mail"
-        bind:value={email}
-        autocomplete="email"
-      />
-      <input
-        class="h-12 rounded-xl bg-black/30 border-white/10"
-        placeholder="Name"
-        bind:value={name}
-        autocomplete="name"
-      />
-      <input
-        class="h-12 rounded-xl bg-black/30 border-white/10"
-        placeholder="Passwort"
-        type="password"
-        bind:value={password}
-        autocomplete="new-password"
-      />
-      <input
-        class="h-12 rounded-xl bg-black/30 border-white/10"
-        placeholder="Passwort wiederholen"
-        type="password"
-        bind:value={password2}
-        autocomplete="new-password"
-      />
-
-      <button
-        class="dashbo-primary h-12 rounded-xl font-semibold disabled:opacity-40"
-        type="button"
-        on:click={submit}
-        disabled={busy}
-      >
-        {busy ? 'Bitte warten…' : 'Registrieren'}
-      </button>
-
-      {#if error}
-        <div class="text-red-300">{error}</div>
-      {/if}
-
-      <div class="flex items-center justify-between mt-2">
-        <a class="text-white/70 hover:text-white text-sm" href="/login">← Zurück zum Login</a>
-      </div>
-    </div>
-  </div>
-</div>
+<AuthScreen title="Registrieren" description="Du erstellst einen Familienkalender und verwaltest ihn als Admin.">
+  <form on:submit|preventDefault={submit}>
+    <label>E-Mail
+      <input type="email" bind:value={email} autocomplete="email" autocapitalize="none" spellcheck="false" required />
+    </label>
+    <label>Name
+      <input bind:value={name} autocomplete="name" required />
+    </label>
+    <label>Passwort
+      <input type="password" bind:value={password} autocomplete="new-password" required />
+    </label>
+    <label>Passwort wiederholen
+      <input type="password" bind:value={password2} autocomplete="new-password" required />
+    </label>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <button type="submit" disabled={busy}>{busy ? 'Bitte warten…' : 'Registrieren'}</button>
+  </form>
+  <div class="links"><a href="/login">Zurück zum Login</a></div>
+</AuthScreen>

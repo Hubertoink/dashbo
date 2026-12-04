@@ -1,5 +1,5 @@
 <script lang="ts">
-  import DeleteEventSheet from "./DeleteEventSheet.svelte";
+  import { pushToast } from '$lib/stores/toast';
   import type { EventDto, HolidayDto, TagColorKey, TodoItemDto } from '$lib/api';
   import { deleteEvent } from '$lib/api';
   import { formatGermanDayLabel } from '$lib/date';
@@ -32,9 +32,7 @@
   export let onEventDeleted: () => void = () => {};
   export let onToggleTodo: (t: TodoItemDto) => void = () => {};
 
-  let deleteConfirmEvent: EventDto | null = null;
   let deleting = false;
-  let deleteError: string | null = null;
 
   function haptic(pattern: number | number[] = 10) {
     if ('vibrate' in navigator) {
@@ -42,33 +40,21 @@
     }
   }
 
-  function requestDelete(event: EventDto) {
-    haptic([20, 30]);
-    deleteError = null;
-    deleteConfirmEvent = event;
-  }
-
-  async function confirmDelete(scope: 'series' | 'occurrence' = 'series') {
-    if (!deleteConfirmEvent || deleting) return;
+  async function deletePlannerEvent(event: EventDto) {
+    if (deleting || event.source === 'outlook') return;
     deleting = true;
-    deleteError = null;
-    haptic(15);
-
     try {
-      await deleteEvent(deleteConfirmEvent, {scope, occurrenceStartAt: deleteConfirmEvent.startAt});
+      await deleteEvent(event, event.recurrence?.freq
+        ? { scope: 'occurrence', occurrenceStartAt: event.startAt }
+        : { scope: 'series' });
       haptic([10, 50, 10]);
-      deleteConfirmEvent = null;
       onEventDeleted();
     } catch (err) {
-      deleteError = err instanceof Error ? err.message : 'Termin konnte nicht gelöscht werden.';
+      pushToast(err instanceof Error ? err.message : 'Termin konnte nicht gelöscht werden.', 'error');
       haptic([50, 30, 50, 30, 50]);
     } finally {
       deleting = false;
     }
-  }
-
-  function cancelDelete() {
-    deleteConfirmEvent = null;
   }
 
   const dotBg: Record<TagColorKey, string> = {
@@ -276,10 +262,11 @@
 
         <button
           type="button"
-          class="absolute top-1.5 right-1.5 h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-rose-300"
-          aria-label="Termin löschen"
-          title="Löschen"
-          on:click|stopPropagation={() => requestDelete(e)}
+          class="absolute top-1.5 right-1.5 h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 active:bg-white/15 transition grid place-items-center text-white/60 hover:text-red-400"
+          aria-label={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+          title={e.recurrence?.freq ? 'Diesen Serientermin löschen' : 'Termin löschen'}
+          disabled={deleting || e.source === 'outlook'}
+          on:click|stopPropagation={() => deletePlannerEvent(e)}
         >
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path
@@ -319,8 +306,3 @@
     </div>
   {/if}
 </div>
-
-{#if deleteConfirmEvent}
-  <DeleteEventSheet title={deleteConfirmEvent.title} saving={deleting} error={deleteError} onCancel={cancelDelete} onDelete={() => confirmDelete()}
-    onOccurrence={deleteConfirmEvent.recurrence?.freq ? () => confirmDelete('occurrence') : undefined} />
-{/if}

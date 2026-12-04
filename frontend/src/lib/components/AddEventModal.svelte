@@ -1,6 +1,4 @@
 <script lang="ts">
-  import DeleteEventSheet from './DeleteEventSheet.svelte';
-  import SheetIcon from './SheetIcon.svelte';
   import SideSheet from './SideSheet.svelte';
   import EventTodoToggle from './EventTodoToggle.svelte';
   import EventCalendarField from './EventCalendarField.svelte';
@@ -62,6 +60,7 @@
   let personIds: number[] = [];
   let recurrence: 'weekly' | 'monthly' | null = null;
   let saving = false;
+  let deleting = false;
 
   // Optional ToDos created alongside the event (new events only)
   let todoError: string | null = null;
@@ -105,7 +104,6 @@
 
   let todoLoadedForOpen = false;
 
-  let showDeleteConfirm = false;
 
   let prevOpen = false;
 
@@ -197,7 +195,6 @@
     webCalendarId = null;
     eventError = '';
     todoLoadedForOpen = false;
-    showDeleteConfirm = false;
     prefilledForEventId = null;
     prefilledForKey = null;
     todoAccountMenuOpen = false;
@@ -223,7 +220,6 @@
     todoSaving = false;
     todoError = null;
     prefilledForEventId = null;
-    showDeleteConfirm = false;
   }
 
   $: {
@@ -385,7 +381,7 @@
   }
 
   async function submit() {
-    if (!title.trim() || saving || !calendarReady) return;
+    if (!title.trim() || saving || deleting || !calendarReady) return;
     eventError = '';
     saving = true;
 
@@ -495,39 +491,23 @@
     }
   }
 
-  async function deleteSeries() {
-    if (!eventToEdit || saving) return;
-    saving = true;
+  async function deleteEditedEvent() {
+    if (!eventToEdit || deleting || saving || todoSaving) return;
+    deleting = true;
+    eventError = '';
     try {
-      await deleteEvent(eventToEdit, { scope: 'series' });
-      showDeleteConfirm = false;
+      await deleteEvent(eventToEdit, editScope === 'occurrence'
+        ? { scope: 'occurrence', occurrenceStartAt: occurrenceStartAt || eventToEdit.startAt }
+        : { scope: 'series' });
       prefilledForEventId = null;
       onCreated();
       onClose();
     } catch (e) {
       eventError = e instanceof Error ? e.message : String(e);
     } finally {
-      saving = false;
+      deleting = false;
     }
   }
-
-  async function deleteOccurrence() {
-    if (!eventToEdit || saving) return;
-    const occ = occurrenceStartAt || eventToEdit.startAt;
-    saving = true;
-    try {
-      await deleteEvent(eventToEdit, { scope: 'occurrence', occurrenceStartAt: occ });
-      showDeleteConfirm = false;
-      prefilledForEventId = null;
-      onCreated();
-      onClose();
-    } catch (e) {
-      eventError = e instanceof Error ? e.message : String(e);
-    } finally {
-      saving = false;
-    }
-  }
-
 
   // Keep ToDo due date in sync with the selected event date until the user edits it.
   $: if (open && todoDueAutofill) {
@@ -535,15 +515,11 @@
   }
 </script>
 
-{#if open && showDeleteConfirm && eventToEdit}
-  <DeleteEventSheet error={eventError} title={eventToEdit.title} {saving} onCancel={() => showDeleteConfirm = false}
-    onDelete={deleteSeries} onOccurrence={eventToEdit.recurrence?.freq ? deleteOccurrence : undefined} />
-{:else if open}
+{#if open}
   <SideSheet title={eventToEdit ? 'Termin bearbeiten' : 'Neuen Termin erstellen'} subtitle={eventToEdit || minimal ? '' : 'Plane deine Zeit. Ganz einfach.'} {minimal} {onClose} {tone} formId="dashbo-event-edit"
-    primaryLabel={saving ? 'Speichern…' : eventToEdit ? 'Speichern' : 'Termin erstellen'} disabled={!title.trim() || !calendarReady} busy={saving || todoSaving}>
-    <svelte:fragment slot="headerActions">
-      {#if eventToEdit}<button type="button" class="sheet-icon-button" aria-label="Termin löschen" title="Termin löschen" on:click={() => { eventError = ''; showDeleteConfirm = true; }}><SheetIcon name="trash" size={17} /></button>{/if}
-    </svelte:fragment>
+    primaryLabel={saving ? 'Speichern…' : eventToEdit ? 'Speichern' : 'Termin erstellen'} disabled={!title.trim() || !calendarReady} busy={saving || deleting || todoSaving}
+    onDelete={eventToEdit ? deleteEditedEvent : undefined}
+    deleteLabel={eventToEdit?.recurrence?.freq ? (editScope === 'occurrence' ? 'Diesen Serientermin löschen' : 'Ganze Serie löschen') : 'Termin löschen'}>
     {#if eventToEdit?.recurrence?.freq}<p class="mb-4 text-sm text-emerald-200">{editScope === 'occurrence' ? 'Nur dieser Termin wird bearbeitet.' : 'Änderungen gelten für die ganze Serie.'}</p>{/if}
     <form class="sheet-form" id="dashbo-event-edit" on:submit|preventDefault={submit}>
       {#if eventError}<p class="text-sm text-red-200" role="alert">{eventError}</p>{/if}

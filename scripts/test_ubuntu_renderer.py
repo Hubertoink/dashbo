@@ -64,7 +64,7 @@ def exercise():
         if not action.nActions or not action.doAction(0):
             raise RuntimeError(f"Cannot activate {node.name}")
 
-    login = button("Login")
+    login = button("Anmelden")
     username = wait_for("username", lambda n: n.getRole() != pyatspi.ROLE_PASSWORD_TEXT
                         and n.getState().contains(pyatspi.STATE_EDITABLE))
     password = wait_for("password", lambda n: n.getRole() == pyatspi.ROLE_PASSWORD_TEXT)

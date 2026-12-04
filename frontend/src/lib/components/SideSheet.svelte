@@ -13,6 +13,8 @@
   export let onPrimary: () => void = () => {};
   export let cancelLabel = 'Abbrechen';
   export let onSecondary: (() => void) | undefined = undefined;
+  export let onDelete: (() => void) | undefined = undefined;
+  export let deleteLabel = 'Termin löschen';
   export let disabled = false;
   export let busy = false;
   export let danger = false;
@@ -87,9 +89,12 @@
     </header>
     <div class="sheet-body hover-scroll"><slot /></div>
     {#if primaryLabel || $$slots.footer}
-      <footer>
+      <footer class:with-delete={!!onDelete}>
         <slot name="footer">
           <button type="button" class="sheet-secondary" on:click={() => (onSecondary ?? onClose)()} disabled={busy}>{cancelLabel}</button>
+          {#if onDelete}
+            <button type="button" class="delete-action" title={deleteLabel} aria-label={deleteLabel} disabled={busy} on:click={onDelete}><SheetIcon name="trash" size={18} /></button>
+          {/if}
           <button type={formId ? 'submit' : 'button'} form={formId || undefined} class:sheet-danger={danger} class="sheet-primary" on:click={() => { if (!formId) onPrimary(); }} disabled={disabled || busy}><SheetIcon name={danger ? 'trash' : formId.includes('event') ? 'calendar' : 'check'} size={19} />{primaryLabel}</button>
         </slot>
       </footer>
@@ -154,6 +159,13 @@
     gap: 12px;
     padding: 12px 16px max(16px,env(safe-area-inset-bottom));
   }
+  footer.with-delete { grid-template-columns: minmax(0, .41fr) auto minmax(0, .59fr); }
+  .delete-action {
+    display: grid; place-items: center; align-self: center; flex: none;
+    width: 44px; height: 44px; border-radius: var(--dialog-control-radius); color: #bbb;
+  }
+  .delete-action:is(:hover, :focus-visible):not(:disabled) { color: #f87171; background: rgb(248 113 113 / 12%); }
+  .minimal footer.with-delete .sheet-secondary { margin-right: auto; }
   .dashbo-sheet :global(.sheet-icon-button) {
     display: grid; place-items: center; flex: none;
     width: 34px; height: 34px; border-radius: var(--dialog-control-radius);

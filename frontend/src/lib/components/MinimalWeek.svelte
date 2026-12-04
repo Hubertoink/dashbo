@@ -126,12 +126,36 @@
   };
   let touch: WeekTouch | null = null;
 
+  function scrollWeekWithWheel(event: WheelEvent & { currentTarget: HTMLElement }) {
+    const mode = event.deltaMode;
+    if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || event.deltaX !== 0 || !event.deltaY) return;
+
+    const days = event.currentTarget;
+    const forward = event.deltaY > 0;
+    const maxLeft = days.scrollWidth - days.clientWidth;
+    if (forward ? days.scrollLeft >= maxLeft - 1 : days.scrollLeft <= 0) return;
+
+    // Let long appointment lists scroll normally until they reach their edge.
+    const list = event.target instanceof Element ? event.target.closest<HTMLElement>('.entries') : null;
+    if (list && (forward ? list.scrollTop + list.clientHeight < list.scrollHeight - 1 : list.scrollTop > 0)) return;
+
+    let distance = event.deltaY;
+    if (mode === WheelEvent.DOM_DELTA_LINE) distance *= parseFloat(getComputedStyle(days).lineHeight) || 16;
+    if (mode === WheelEvent.DOM_DELTA_PAGE) distance *= days.clientWidth;
+    event.preventDefault();
+    // Proximity snapping can otherwise swallow small wheel increments.
+    days.style.scrollSnapType = 'none';
+    days.scrollLeft += distance;
+  }
+
   function startSwipe(event: TouchEvent) {
     touch = null;
     if (event.touches.length !== 1 || !(event.target instanceof Element) ||
         event.target.closest('nav, .weather')) return;
     const finger = event.touches[0];
     const days = event.target.closest<HTMLElement>('.days');
+    days?.style.removeProperty('scroll-snap-type');
     touch = {
       id: finger.identifier, x: finger.clientX, y: finger.clientY, movingSince: null,
       canScrollLeft: !!days && days.scrollLeft > 2,
@@ -203,7 +227,8 @@
     <div class="week-window">
       <div class="week-band" bind:this={band}>
         {#each pages as page (page[0].date.getTime())}
-          <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}>
+          <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}
+            on:wheel|nonpassive={scrollWeekWithWheel}>
             {#each page as day (day.date.getTime())}
               <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
                 <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>
