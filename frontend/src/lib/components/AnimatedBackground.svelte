@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { AnimatedBackground } from '$lib/animatedBackgrounds';
+  import { motifFocus, type AnimatedBackground } from '$lib/animatedBackgrounds';
 
   export let motif: AnimatedBackground;
+  $: focus = motifFocus(motif);
 
   let playing = false;
   onMount(() => {
@@ -20,9 +21,15 @@
   });
 </script>
 
-<div class="absolute inset-0 bg-cover bg-center" style:background-image={`url(${motif.poster})`} aria-hidden="true">
+<div class="absolute inset-0 bg-cover" style:--motif-focus={`${focus.x * 100}% ${focus.y * 100}%`}
+  style:background-image={`url(${motif.poster})`} aria-hidden="true">
   {#if playing}
     <video class="w-full h-full object-cover" src={motif.video}
       poster={motif.poster} autoplay muted loop playsinline></video>
   {/if}
 </div>
+
+<style>
+  div { background-position: var(--motif-focus); }
+  video { object-position: var(--motif-focus); }
+</style>

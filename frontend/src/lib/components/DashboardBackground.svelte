@@ -7,7 +7,7 @@
   import { onMount } from 'svelte';
   import LivingField from '$lib/components/LivingField.svelte';
   import AnimatedBackground from '$lib/components/AnimatedBackground.svelte';
-  import { animatedBackgrounds } from '$lib/animatedBackgrounds';
+  import { animatedBackgrounds, motifFocus } from '$lib/animatedBackgrounds';
   import { fieldAppearance, type FieldAppearance } from '$lib/livingField/appearance';
   import { samplePhoto, topEdgeColor, type PhotoSample } from '$lib/backgroundPhoto';
   import { captionColor, isWindowsDesktop, neutralCaption, tintCaption } from '$lib/windowsCaption';
@@ -20,7 +20,7 @@
   export let filter = '';
   export let animatePhoto = false;
   export let captionTint: number;
-  export let onPhotoChanged: ((url:string, tone?:'light'|'dark')=>void) | undefined = undefined;
+  export let onPhotoChanged: ((url:string, sample?:PhotoSample | null)=>void) | undefined = undefined;
 
   let mounted = false;
   let activeImage = '';
@@ -32,7 +32,7 @@
   $: activeMotif = animatedBackgrounds.find(motif => motif.poster === activeImage);
   $: if (mounted) startPhotos(showPhoto, imageUrl, rotation);
   $: if (windows) {
-    const color = showPhoto ? (photo && topEdgeColor(photo, width, height)) : parseInt(appearance.base.slice(1), 16);
+    const color = showPhoto ? (photo && topEdgeColor(photo, width, height, motifFocus(activeMotif))) : parseInt(appearance.base.slice(1), 16);
     captionColor.set(color === null ? neutralCaption : tintCaption(color, captionTint));
   }
   onMount(() => {
@@ -52,7 +52,7 @@
     const sampled = await samplePhoto(url);
     if (!mounted || !showPhoto || activeImage !== url) return;
     photo = sampled;
-    onPhotoChanged?.(url, sampled?.tone ?? 'light');
+    onPhotoChanged?.(url, sampled);
   }
 
   function startPhotos(visible: boolean, selected: string, candidates: string[]) {

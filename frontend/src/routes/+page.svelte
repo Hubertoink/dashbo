@@ -16,6 +16,7 @@
   import type { PageData } from './$types';
   import { toDateInputValue } from '$lib/planner/quickAdd';
   import DashboardBackground from '$lib/components/DashboardBackground.svelte';
+  import type { PhotoSample } from '$lib/backgroundPhoto';
   import ScribbleContent from '$lib/components/ScribbleContent.svelte';
   import WeekPlanner from '$lib/components/WeekPlanner.svelte';
   import ReadOnlyEventSheet from '$lib/components/ReadOnlyEventSheet.svelte';
@@ -58,7 +59,7 @@
   $: appearance = fieldAppearance(data.settings?.backgroundLivingFieldAppearance);
   $: photoRotation = data.settings ? rotatingPhotos(data.settings) : [];
   let editField = false;
-  let photoTone: 'light'|'dark' = 'light';
+  let photoSample: PhotoSample | null = null;
   let tone: 'light' | 'dark' = 'light';
 
   let upcomingMode = false;
@@ -618,10 +619,10 @@
     return x;
   }
 
-  $: tone = backgroundLivingFieldEnabled && !appearance.overlay ? fieldTextTone(appearance.base) : photoTone;
-  function photoChanged(url:string, sampledTone?:'light'|'dark') {
+  $: tone = backgroundLivingFieldEnabled && !appearance.overlay ? fieldTextTone(appearance.base) : photoSample?.tone ?? 'light';
+  function photoChanged(url:string, sample?:PhotoSample | null) {
     displayedPhoto = url;
-    if (sampledTone) photoTone = sampledTone;
+    photoSample = sample ?? null;
   }
   async function saveField(value: FieldAppearance) {
     await setLivingFieldAppearance(value);
@@ -830,7 +831,8 @@
 
   {#if !upcomingMode && !standbyMode}
     <div class="relative z-10 h-full">
-      <MinimalWeek {now} {selectedDate} {events} {holidays} {dotBg} {todoEnabled} {hueEnabled}
+      <MinimalWeek {tone} backdropOpacity={backgroundLivingFieldEnabled ? undefined : photoSample?.textBackdropOpacity}
+        {now} {selectedDate} {events} {holidays} {dotBg} {todoEnabled} {hueEnabled}
         musicEnabled={musicWidgetEnabled} {onSelect}
         onCreate={openAddEventModal} onEdit={openEditEventModal} onHue={openHueModal} onPlanner={openPlanner}>
         <WeatherWidget slot="weather" minimal bannerStyle={weatherBannerStyle}/>

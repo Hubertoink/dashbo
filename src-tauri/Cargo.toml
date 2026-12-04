@@ -1,6 +1,6 @@
 [package]
 name = "dashbohub"
-version = "0.2.21"
+version = "0.2.22"
 edition = "2021"
 description = "Lokales Familien-Dashboard"
 authors = ["Dashbohub"]

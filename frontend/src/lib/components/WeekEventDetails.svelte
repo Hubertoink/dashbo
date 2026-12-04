@@ -13,8 +13,8 @@
 
 <style>
   .event-info {display:grid;min-width:0;gap:3px;overflow-wrap:anywhere;}
-  .people,.place {font-size:.8em;font-weight:400;color:#ffffffad;}
-  .people {margin-inline-start:.3em;color:var(--dashbo-accent-light);}
+  .people,.place {font-size:.8em;font-weight:400;color:var(--week-muted,#ffffffad);}
+  .people {margin-inline-start:.3em;color:var(--week-person,var(--dashbo-accent-light));}
   .place {display:flex;align-items:baseline;gap:4px;}
   .place :global(svg) {flex:none;align-self:flex-start;margin-top:1px;}
 </style>

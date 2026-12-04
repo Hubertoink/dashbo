@@ -18,6 +18,8 @@
   import MusoLauncher from './MusoLauncher.svelte';
   import { isDesktop } from '$lib/desktop';
 
+  export let tone: 'light' | 'dark';
+  export let backdropOpacity: number | undefined = undefined;
   export let now: Date;
   export let selectedDate: Date;
   export let events: EventDto[];
@@ -171,7 +173,8 @@
   function edit(e:EventDto) {sheet=null;onEdit(e);}
   function create() {sheet=null;onCreate();}
 </script>
-<main class="minimal-week" on:touchstart|passive={startSwipe} on:touchmove|passive={trackSwipe}
+<main class="minimal-week" class:dark-ink={tone === 'dark'} style:--week-backdrop-opacity={backdropOpacity}
+  on:touchstart|passive={startSwipe} on:touchmove|passive={trackSwipe}
   on:touchend|nonpassive={finishSwipe} on:touchcancel={() => touch = null}>
   <header>
     <div><div class="clock">{clock.format(now)}</div><div class="date">{dateLabel.format(now)}</div></div>
@@ -200,13 +203,13 @@
     <div class="week-window">
       <div class="week-band" bind:this={band}>
         {#each pages as page (page[0].date.getTime())}
-          <div class="days" use:revealDay={selectedDate} inert={page === departing}>
+          <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}>
             {#each page as day (day.date.getTime())}
               <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
                 <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>
                   <span>{formatGermanDayLabel(day.date)}</span><b>{day.date.getDate()}</b>
                 </button>
-                <div class="entries">
+                <div class="entries hover-scroll">
                   {#each day.holidays as h}<div class="holiday">{h.title}</div>{/each}
                   {#each day.entries as e}
                     {@const color=e.tag?.color ?? e.persons?.[0]?.color ?? e.person?.color}
@@ -247,43 +250,75 @@
 
 <style>
   :global(html:has(.minimal-week)) {overscroll-behavior-x:none;}
-  .minimal-week {-webkit-tap-highlight-color:rgb(255 255 255 / 6%);--dim:#ffffffad;display:flex;flex-direction:column;justify-content:space-between;height:100%;min-height:0;color:white;font-variant-numeric:tabular-nums;background:linear-gradient(to bottom,#0005,transparent 25%),linear-gradient(to top,#000b,transparent 55%);padding:4vh 4vw;}
+  .minimal-week {
+    --week-ink: #fff;
+    --week-muted: #e6eaed;
+    --week-person: color-mix(in srgb, var(--dashbo-accent-light, #b3daca) 15%, var(--week-ink));
+    --week-scrim: rgb(8 13 18 / var(--week-backdrop-opacity, 70%));
+    --week-edge: 4vw;
+    --week-top: 4vh;
+    --week-bottom: 4vh;
+    -webkit-tap-highlight-color:rgb(128 128 128 / 12%);
+    display:flex;flex-direction:column;justify-content:space-between;height:100%;min-height:0;
+    color:var(--week-ink);font-variant-numeric:tabular-nums;padding:var(--week-top) var(--week-edge) var(--week-bottom);
+  }
+  .dark-ink {
+    --week-ink: #121b20;
+    --week-muted: #293439;
+    --week-scrim: rgb(249 247 240 / var(--week-backdrop-opacity, 72%));
+  }
+  /* The solid part follows the actual text area, including a wrapped mobile toolbar. */
+  header,section {position:relative;isolation:isolate;}
+  header::before,section::before {
+    content:"";position:absolute;z-index:-1;pointer-events:none;
+    inset-inline:calc(-1 * var(--week-edge));
+  }
+  header::before {top:calc(-1 * var(--week-top));bottom:-7vh;background:linear-gradient(to top,transparent,var(--week-scrim) 7vh);}
+  section::before {top:-8vh;bottom:calc(-1 * var(--week-bottom));background:linear-gradient(to bottom,transparent,var(--week-scrim) 8vh);}
   header,.toolbar,nav,.day-head,.day-entry,.new-event {display:flex;align-items:center;}
   header,.toolbar,.day-entry {justify-content:space-between;}
   header {align-items:flex-start;}
   .clock {font-size:clamp(64px,8vw,128px);font-weight:200;line-height:.9;letter-spacing:-.04em;}
-  .date {margin-top:10px;font-size:17px;font-weight:300;color:var(--dim);}
+  .date {margin-top:10px;font-size:17px;font-weight:300;color:var(--week-muted);}
   .weather {text-align:right;}
   .toolbar {gap:8px;flex-wrap:wrap;margin-bottom:18px;}
   nav {gap:4px;position:relative;}
   nav[aria-label="Dashboard-Werkzeuge"] {max-width:100%;flex-wrap:wrap;}
-  nav button,nav a {min-width:40px;height:40px;padding:0 8px;display:grid;place-items:center;border-radius:50px;color:var(--dim);}
-  nav :is(button,a):hover,.add {background:#ffffff18;color:white;}
-  nav .add {background:#ffffff20;}
+  nav button,nav a {min-width:40px;height:40px;padding:0 8px;display:grid;place-items:center;border-radius:50px;color:var(--week-muted);}
+  nav :is(button,a):hover,nav .add {background:color-mix(in srgb,currentColor 10%,transparent);color:var(--week-ink);}
   .add span {display:none;}
   .week-label,.day-head span {font-size:13px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;}
   .week-window {overflow:hidden;--week-gap:2vw;}
   .week-band {display:grid;grid-auto-flow:column;grid-auto-columns:100%;column-gap:var(--week-gap);}
   .days {min-width:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--week-gap);height:34vh;position:relative;}
-  article {min-width:0;min-height:0;display:flex;flex-direction:column;border-top:1px solid #ffffff38;padding-top:13px;}
-  article.today {border-top-color:#ffffffa8;}
-  article.past {opacity:.55;}
+  article {min-width:0;min-height:0;display:flex;flex-direction:column;border-top:1px solid color-mix(in srgb,currentColor 30%,transparent);padding-top:13px;}
+  article.today {border-top-color:currentColor;}
+  article.past {color:var(--week-muted);border-top-style:dashed;}
   .day-head {gap:8px;align-items:baseline;text-align:left;margin-bottom:12px;}
-  .day-head span,small {color:var(--dim,#bbb);}
+  .day-head span,small {color:var(--week-muted,#bbb);}
   .day-head b {font-weight:300;font-size:26px;}
-  .entries {display:grid;align-content:start;gap:12px;overflow:auto;scrollbar-width:thin;}
+  .entries {display:grid;align-content:start;gap:12px;overflow:auto;}
+  .days {scrollbar-gutter:auto;}
+  @media (any-hover:hover) {
+    .hover-scroll:hover {--scroll-thumb:color-mix(in srgb,var(--week-ink) 40%,transparent);}
+  }
   .event {display:grid;text-align:left;gap:2px;font-size:16px;line-height:1.25;overflow-wrap:anywhere;}
-  .event:focus-visible {outline:1px solid #ffffff70;outline-offset:-1px;border-radius:3px;}
-  @media (hover:hover) {.event:hover {background:#ffffff09;}}
+  .minimal-week :is(button,a):focus-visible {outline:2px solid currentColor;outline-offset:-2px;border-radius:3px;}
+  @media (hover:hover) {.event:hover {background:color-mix(in srgb,currentColor 6%,transparent);}}
   small {font-size:12px;display:flex;align-items:center;gap:6px;}
   i {width:5px;height:5px;flex:none;border-radius:50%;}
   i:empty:not([class]),i[class=""] {background-color:#ccc;}
-  .holiday {color:var(--dim);font-size:14px;}
+  .holiday {color:var(--week-muted);font-size:14px;}
   .day-entry {width:100%;padding:12px 0;border-bottom:1px solid #ffffff24;text-align:left;gap:12px;}
   .new-event {gap:8px;margin:20px 0 0 auto;}
-  @media(max-width:900px){.week-window {--week-gap:6vw;}.days {grid-template-columns:repeat(7,minmax(144px,42vw));height:40vh;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;gap:6vw;}article {scroll-snap-align:start;}}
+  @media(max-width:900px){
+    .minimal-week {--week-bottom:env(safe-area-inset-bottom,0px);}
+    .week-window {--week-gap:6vw;}
+    .days {grid-template-columns:repeat(7,minmax(144px,42vw));height:44vh;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;gap:6vw;}
+    article {scroll-snap-align:start;}
+  }
   @media(max-width:600px){
-    .minimal-week {padding: max(20px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom)); gap:24px; overflow-y:auto;}
+    .minimal-week {--week-edge:16px;--week-top:max(20px,env(safe-area-inset-top));gap:24px;overflow-y:auto;}
     .toolbar {display:grid;gap:8px;margin-bottom:12px;}
     nav {gap:0;}
     nav button,nav a,.day-head {min-height:44px;min-width:44px;}

@@ -55,7 +55,7 @@
 <style>
   .reading,.condition {display:block;font-weight:300;}
   .reading {font-size:clamp(40px,4vw,60px);font-weight:200;letter-spacing:-.03em;line-height:.9;}
-  .condition {margin-top:8px;font-size:15px;color:#ffffffb3;}
+  .condition {margin-top:8px;font-size:15px;color:var(--week-muted,#ffffffb3);}
   .weather {display:flex;align-items:center;gap:clamp(8px,1vw,17px);}
   .weather-symbol {display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:16px;background:var(--hub-hover,#ffffff1c);}
   strong {font-variant-numeric:tabular-nums;font-size:clamp(2rem,2.7vw,3rem);font-weight:550;letter-spacing:-.055em;line-height:1;}

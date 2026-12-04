@@ -9,6 +9,11 @@ export const animatedBackgrounds = [
 export type AnimatedBackground = typeof animatedBackgrounds[number];
 export type BackgroundMotif = AnimatedBackground['id'];
 
+// Keep the sun in frame on portrait displays and in the wide settings preview.
+export function motifFocus(motif?: AnimatedBackground) {
+  return motif?.id === 'morgennebel' ? { x: 0.62, y: 0.27 } : { x: 0.5, y: 0.5 };
+}
+
 export function selectedMotif(id?: string): AnimatedBackground {
   return animatedBackgrounds.find(motif => motif.id === id) ?? animatedBackgrounds[0];
 }
