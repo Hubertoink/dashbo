@@ -12,6 +12,13 @@
   accent-color: var(--dashbo-accent);
 }
 
+/* Each sample and the settings draft can preview a family in their own subtree. */
+:root, [data-app-font="modern"] { --app-font: system-ui, sans-serif; }
+[data-app-font="elegant"] { --app-font: "Raleway Variable", system-ui, sans-serif; }
+[data-app-font="serif"] { --app-font: Georgia, "Times New Roman", serif; }
+[data-app-font="mono"] { --app-font: ui-monospace, Consolas, "Liberation Mono", monospace; }
+:root, [data-app-font], pre, code, kbd, samp { font-family: var(--app-font); }
+
 .dashbo-primary {
   color: var(--dashbo-accent-ink);
   background-color: var(--dashbo-accent);

@@ -229,6 +229,16 @@
   .minimal :global(:focus-visible) {outline:1px solid #ffffff80;outline-offset:1px;}
   .minimal :global(.sheet-form input:not([type=checkbox]):not([type=radio]):not([type=color]):focus),
   .minimal :global(.sheet-form textarea:focus) {outline:none;box-shadow:none;border-bottom-color:#ffffff92;}
+  @media(max-width:600px) {
+    .dashbo-sheet.minimal.event-sheet {
+      inset:auto 0 0; width:100%; margin:0; border-radius:18px 18px 0 0;
+      max-height:calc(100dvh - var(--window-bar-height,0px) - env(safe-area-inset-top));
+    }
+    .minimal.event-sheet header {padding:12px 16px 6px;}
+    .minimal.event-sheet .sheet-body {padding:4px 16px 16px;}
+    .minimal.event-sheet footer {gap:8px;padding:8px 16px max(12px,env(safe-area-inset-bottom));}
+    .minimal.event-sheet :global(.sheet-form :is(input,textarea,select)) {font-size:16px;}
+  }
   @media (forced-colors:active) { .minimal :global(:focus-visible) {outline:2px solid Highlight !important;} }
   @media(prefers-reduced-motion:reduce) { .dashbo-sheet[open] { animation:none; } .dashbo-sheet::backdrop {transition:none;} }
 </style>

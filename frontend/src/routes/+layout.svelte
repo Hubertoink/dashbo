@@ -1,5 +1,7 @@
 <script lang="ts">
+  import '@fontsource-variable/raleway';
   import '../app.css';
+  import { initAppFont } from '$lib/appFont';
   import { isDesktop, desktopRequest } from '$lib/desktop';
   import MusicPlayerHost from '$lib/components/MusicPlayerHost.svelte';
   import ToastHost from '$lib/components/ToastHost.svelte';
@@ -11,6 +13,7 @@
   import WindowTitleBar from '$lib/components/WindowTitleBar.svelte';
   import KeyboardMedia from '$lib/components/KeyboardMedia.svelte';
 
+  onMount(initAppFont);
   onMount(initAccent);
   onMount(initTouchKeyboard);
   onMount(initWindowsCaption);

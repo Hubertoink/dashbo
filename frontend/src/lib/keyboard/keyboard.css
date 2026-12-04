@@ -44,7 +44,7 @@ html[data-dashbo-typing] {
   display: grid; place-items: center; flex: 1 1 0; min-width: 0; max-width: 88px;
   height: var(--key-height); min-height: 0; margin: 0; padding: 0;
   border: 0; border-radius: 10px; color: inherit; background: #ffffff12;
-  font: 300 var(--key-font)/1 "Segoe UI", sans-serif; text-transform: none;
+  font: 300 var(--key-font)/1 var(--app-font); text-transform: none;
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
 .dashbo-keyboard .hg-button span { display: grid; place-items: center; pointer-events: none; }

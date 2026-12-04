@@ -55,7 +55,6 @@
     setScribblePaperLook,
     setNewsFeeds,
     setNewsLinkTarget,
-    setClockStyle,
     uploadBackgroundWithProgress,
     setBackgroundRotateEnabled,
     setBackgroundAlpineCloudsEnabled,
@@ -91,6 +90,7 @@
   } from '$lib/api';
   import { getLoginRedirectPath, resolveStoredUser } from '$lib/auth';
 
+  import { saveAppFont } from '$lib/appFont';
   import { normalizeClockStyle, type ClockStyle } from '$lib/clockStyle';
 
   import {
@@ -105,11 +105,9 @@
 
   import {
     DASHBOARD_GLASS_BLUR_ENABLED_KEY,
-    DASHBOARD_TEXT_STYLE_KEY,
     DASHBOARD_BG_DIMMING_KEY,
     DASHBOARD_BG_DIMMING_DEFAULT,
     getDashboardGlassBlurEnabledFromStorage,
-    getDashboardTextStyleFromStorage,
     getDashboardBgDimmingFromStorage
   } from '$lib/dashboard';
 
@@ -229,10 +227,9 @@
   let newsFeeds: NewsFeedId[] = ['zeit'];
   let newsLinkTarget: NewsLinkTarget = 'same';
 
-  let clockStyle: ClockStyle = 'modern';
+  let appFont: ClockStyle = 'modern';
 
   let dashboardGlassBlurEnabled = false;
-  let dashboardTextStyle: ClockStyle = 'modern';
   let dashboardBgDimming = DASHBOARD_BG_DIMMING_DEFAULT;
 
   let tags: TagDto[] = [];
@@ -540,7 +537,6 @@
 
     // Dashboard UI tweaks (local-only)
     dashboardGlassBlurEnabled = getDashboardGlassBlurEnabledFromStorage();
-    dashboardTextStyle = getDashboardTextStyleFromStorage();
     dashboardBgDimming = getDashboardBgDimmingFromStorage();
     weatherBannerStyle = getWeatherBannerStyle();
   }
@@ -640,7 +636,7 @@
     newsFeeds = draft.hydrate('newsFeeds', (feeds.length ? feeds : ['zeit']) as NewsFeedId[]);
     newsLinkTarget = draft.hydrate('newsLinkTarget', (settings?.newsLinkTarget === 'external' ? 'external' : 'same') as NewsLinkTarget);
 
-    clockStyle = draft.hydrate('clockStyle', normalizeClockStyle((settings as any)?.clockStyle));
+    appFont = draft.hydrate('appFont', normalizeClockStyle(settings.clockStyle));
 
     selectedBackground = draft.hydrate('selectedBackground', settings.background ?? null);
     const recurring = draft.hydrate('recurring', {
@@ -676,7 +672,7 @@
     draft.field('todoDefaultConnectionId', 'Standard-Aufgabenkonto', todoDefaultConnectionId, setTodoDefaultConnection);
     draft.field('newsFeeds', 'Nachrichtenquellen', newsFeeds, value => setNewsFeeds(value.length ? [...new Set(value)] : ['zeit']));
     draft.field('newsLinkTarget', 'Nachrichtenlinks', newsLinkTarget, setNewsLinkTarget);
-    draft.field('clockStyle', 'Uhrstil', clockStyle, setClockStyle);
+    draft.field('appFont', 'Schriftart', appFont, saveAppFont);
     draft.field('selectedBackground', 'Hintergrundbild', selectedBackground, value => value ? setBackground(value) : undefined);
     draft.field('recurring', 'Terminvorschläge', {
       enabled: recurringSuggestionsEnabled, weekly: recurringSuggestionsWeekly, biweekly: recurringSuggestionsBiweekly,
@@ -689,8 +685,6 @@
       value => localStorage.setItem(WEATHER_BANNER_STYLE_KEY, value));
     draft.field('dashboardBlur', 'Dashboard-Weichzeichnung', dashboardGlassBlurEnabled,
       value => localStorage.setItem(DASHBOARD_GLASS_BLUR_ENABLED_KEY, value ? '1' : '0'));
-    draft.field('dashboardType', 'Dashboard-Schrift', dashboardTextStyle,
-      value => localStorage.setItem(DASHBOARD_TEXT_STYLE_KEY, normalizeClockStyle(value)));
     draft.field('dashboardDimming', 'Hintergrund-Abdunklung', dashboardBgDimming,
       value => localStorage.setItem(DASHBOARD_BG_DIMMING_KEY, String(value)));
     if (!isDesktop()) {
@@ -1616,7 +1610,7 @@
   </div>
 {/if}
 
-<div class="settings-shell settings-minimal min-h-screen bg-zinc-950 text-white" bind:this={settingsShellEl}>
+<div class="settings-shell settings-minimal min-h-screen bg-zinc-950 text-white" bind:this={settingsShellEl} data-app-font={settings ? appFont : undefined}>
   <SettingsSaveDock onSaved={refreshSettings} />
   <header inert={installingUpdate} class="sticky top-0 z-30">
     <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
@@ -1811,7 +1805,7 @@
       bind:scribblePaperLook
       bind:newsFeeds
       bind:newsLinkTarget
-      bind:clockStyle
+      bind:appFont
       bind:edgeBaseUrl
       bind:edgeToken
       bind:edgePlayerWidgetEnabled
@@ -1824,7 +1818,6 @@
       bind:edgeHeosHosts
       {isLocalhostUrl}
       bind:dashboardGlassBlurEnabled
-      bind:dashboardTextStyle
       bind:dashboardBgDimming
       {heosGroupPlayers}
       {heosGroupSelected}

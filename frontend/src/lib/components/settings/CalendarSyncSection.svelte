@@ -146,7 +146,7 @@
       <div class="space-y-3">
         <div class="flex items-center gap-2">
           <input
-            class="min-w-0 flex-1 h-9 px-3 rounded-lg bg-black/20 border border-white/10 text-xs text-white/70 font-mono"
+            class="min-w-0 flex-1 h-9 px-3 rounded-lg bg-black/20 border border-white/10 text-xs text-white/70"
             readonly
             value={displayUrl}
             aria-label="Kalender-Feed-Link"

@@ -46,7 +46,6 @@
   import { getEdgePlayerWidgetEnabledFromStorage } from '$lib/edge';
   import { getDashboardBgDimmingFromStorage, DASHBOARD_BG_DIMMING_DEFAULT } from '$lib/dashboard';
   import { heosPlaybackStatus } from '$lib/stores/heosPlayback';
-  import { normalizeClockStyle, type ClockStyle } from '$lib/clockStyle';
   import { getLoginRedirectPath, resolveStoredUser } from '$lib/auth';
 
   export let data: PageData;
@@ -61,8 +60,6 @@
   let editField = false;
   let photoTone: 'light'|'dark' = 'light';
   let tone: 'light' | 'dark' = 'light';
-
-  let clockStyle: ClockStyle = 'modern';
 
   let upcomingMode = false;
   let standbyMode = false;
@@ -737,7 +734,6 @@
       try {
         const s = data.settings;
         if (!s) return;
-        clockStyle = normalizeClockStyle((s as any)?.clockStyle);
         hueEnabled = Boolean((s as any)?.hueEnabled);
 
         recurringSuggestionsEnabled = Boolean((s as any)?.recurringSuggestionsEnabled);
@@ -811,7 +807,7 @@
   if ((standbyMode || upcomingMode) && !(event.target instanceof Element && event.target.closest('[data-muso-widget], [data-voice-field]'))) exitStandby();
 }} />
 
-<div class="h-screen overflow-hidden relative bg-black" class:living-field-active={backgroundLivingFieldEnabled && tone === 'dark'}>
+<div class="dashboard-viewport h-screen overflow-hidden relative bg-black" class:living-field-active={backgroundLivingFieldEnabled && tone === 'dark'}>
   <DashboardBackground livingField={backgroundLivingFieldEnabled} imageUrl={backgroundUrl} rotation={photoRotation} {appearance} onPhotoChanged={photoChanged} overlay={bgOverlay} {captionTint} filter={bgFilter} animatePhoto />
 
   {#if editField}
@@ -916,7 +912,7 @@
           </div>
 
           <div class="standby-clock" data-sidebar-clock>
-            <Clock {tone} style={clockStyle} showDate />
+            <Clock {tone} showDate />
           </div>
 
           <div class="standby-agenda hover-scroll">
@@ -1163,6 +1159,7 @@
 </div>
 
 <style>
+  .dashboard-viewport { height: calc(100dvh - var(--window-bar-height, 0px)); }
   .voice-dock { position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40; }
   .voice-dock.standby-hidden { visibility:hidden; }
   .standby-layout {
@@ -1184,7 +1181,7 @@
   .paper figure { display: grid; grid-template: auto 2.5rem / minmax(0, 1fr); transform: rotate(-2.5deg); padding: 10px 10px 0; }
   .paper figcaption {
     margin: 0; padding: 0 .4rem; line-height: 2.5rem;
-    color: #484039; font-family: Georgia, serif; font-size: 1rem; font-style: italic;
+    color: #484039; font-size: 1rem; font-style: italic;
   }
   .standby-agenda { grid-area: agenda; display: flex; flex-direction: column; }
   .standby-widgets, .standby-agenda { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }

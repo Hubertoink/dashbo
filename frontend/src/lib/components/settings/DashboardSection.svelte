@@ -48,7 +48,7 @@
   export let newsFeeds: import('$lib/api').NewsFeedId[];
   export let newsLinkTarget: import('$lib/api').NewsLinkTarget;
 
-  export let clockStyle: import('$lib/clockStyle').ClockStyle;
+  export let appFont: import('$lib/clockStyle').ClockStyle;
 
   export let edgeBaseUrl: string;
   export let edgeToken: string;
@@ -67,8 +67,6 @@
   export let isLocalhostUrl: (value: string) => boolean;
 
   export let dashboardGlassBlurEnabled: boolean;
-
-  export let dashboardTextStyle: import('$lib/clockStyle').ClockStyle;
 
   export let dashboardBgDimming: number;
 
@@ -149,7 +147,7 @@
           bind:scribblePaperLook
           bind:newsFeeds
           bind:newsLinkTarget
-          bind:clockStyle
+          bind:appFont
           bind:edgeBaseUrl
           bind:edgeToken
           bind:edgePlayerWidgetEnabled
@@ -162,7 +160,6 @@
           bind:edgeHeosHosts
           {isLocalhostUrl}
           bind:dashboardGlassBlurEnabled
-          bind:dashboardTextStyle
           bind:dashboardBgDimming
           {heosGroupPlayers}
           {heosGroupSelected}

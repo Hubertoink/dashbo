@@ -194,7 +194,7 @@
         {/if}
         {#if hueEnabled}<button aria-label="Licht" title="Philips Hue" on:click={onHue}><Lightbulb size={18}/></button>{/if}
         <a aria-label="Einstellungen" title="Einstellungen" href="/settings"><Settings size={18}/></a>
-        <button class="add" aria-label="Neuer Termin" title="Neuer Termin" on:click={create}><Plus size={20}/></button>
+        <button class="add" aria-label="Neuer Termin" title="Neuer Termin" on:click={create}><Plus size={20}/><span>Neuer Termin</span></button>
       </nav>
     </div>
     <div class="week-window">
@@ -247,7 +247,7 @@
 
 <style>
   :global(html:has(.minimal-week)) {overscroll-behavior-x:none;}
-  .minimal-week {-webkit-tap-highlight-color:rgb(255 255 255 / 6%);--dim:#ffffffad;display:flex;flex-direction:column;justify-content:space-between;height:100%;min-height:0;color:white;font-family:Inter,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;background:linear-gradient(to bottom,#0005,transparent 25%),linear-gradient(to top,#000b,transparent 55%);padding:4vh 4vw;}
+  .minimal-week {-webkit-tap-highlight-color:rgb(255 255 255 / 6%);--dim:#ffffffad;display:flex;flex-direction:column;justify-content:space-between;height:100%;min-height:0;color:white;font-variant-numeric:tabular-nums;background:linear-gradient(to bottom,#0005,transparent 25%),linear-gradient(to top,#000b,transparent 55%);padding:4vh 4vw;}
   header,.toolbar,nav,.day-head,.day-entry,.new-event {display:flex;align-items:center;}
   header,.toolbar,.day-entry {justify-content:space-between;}
   header {align-items:flex-start;}
@@ -260,6 +260,7 @@
   nav button,nav a {min-width:40px;height:40px;padding:0 8px;display:grid;place-items:center;border-radius:50px;color:var(--dim);}
   nav :is(button,a):hover,.add {background:#ffffff18;color:white;}
   nav .add {background:#ffffff20;}
+  .add span {display:none;}
   .week-label,.day-head span {font-size:13px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;}
   .week-window {overflow:hidden;--week-gap:2vw;}
   .week-band {display:grid;grid-auto-flow:column;grid-auto-columns:100%;column-gap:var(--week-gap);}
@@ -281,6 +282,14 @@
   .day-entry {width:100%;padding:12px 0;border-bottom:1px solid #ffffff24;text-align:left;gap:12px;}
   .new-event {gap:8px;margin:20px 0 0 auto;}
   @media(max-width:900px){.week-window {--week-gap:6vw;}.days {grid-template-columns:repeat(7,minmax(144px,42vw));height:40vh;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;gap:6vw;}article {scroll-snap-align:start;}}
-  @media(max-width:520px){.toolbar {align-items:flex-start;}.toolbar nav:last-child {margin-left:auto;}nav {gap:0;}}
+  @media(max-width:600px){
+    .minimal-week {padding: max(20px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom)); gap:24px; overflow-y:auto;}
+    .toolbar {display:grid;gap:8px;margin-bottom:12px;}
+    nav {gap:0;}
+    nav button,nav a,.day-head {min-height:44px;min-width:44px;}
+    nav .add {display:flex;align-items:center;gap:5px;margin-left:auto;padding-inline:12px;}
+    .add span {display:inline;font-size:14px;}
+    .days {height:clamp(170px,42dvh,420px);}
+  }
   @media(max-height:520px){.minimal-week {overflow-y:auto;gap:30px;}.days {min-height:150px;}}
 </style>

@@ -61,5 +61,5 @@
   .custom::before { content: ''; width: 14px; height: 14px; border: 1px solid #ffffff5a; border-radius: 4px; background: var(--dashbo-accent); }
   .custom:focus-within { outline: 2px solid var(--dashbo-accent-light); }
   input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-  output { margin-left: .25rem; font: 11px ui-monospace, monospace; color: #b6bfbb; }
+  output { margin-left: .25rem; font: 11px var(--app-font); color: #b6bfbb; }
 </style>

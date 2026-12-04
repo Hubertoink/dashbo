@@ -1,25 +1,21 @@
 export type ClockStyle = 'modern' | 'elegant' | 'serif' | 'mono';
 
-export const CLOCK_STYLE_OPTIONS: Array<{ id: ClockStyle; label: string; classes: string }> = [
+export const CLOCK_STYLE_OPTIONS: Array<{ id: ClockStyle; label: string }> = [
   {
     id: 'modern',
-    label: 'Modern',
-    classes: 'font-sans font-semibold tracking-tight tabular-nums'
+    label: 'Modern'
   },
   {
     id: 'elegant',
-    label: 'Elegant',
-    classes: 'font-sans font-light tracking-widest tabular-nums'
+    label: 'Elegant'
   },
   {
     id: 'serif',
-    label: 'Serif',
-    classes: 'font-serif font-semibold tracking-tight tabular-nums'
+    label: 'Serif'
   },
   {
     id: 'mono',
-    label: 'Mono',
-    classes: 'font-mono font-semibold tracking-widest tabular-nums'
+    label: 'Mono'
   }
 ];
 
@@ -31,9 +27,4 @@ export function normalizeClockStyle(value: unknown): ClockStyle {
 
   if (v === 'modern' || v === 'elegant' || v === 'serif' || v === 'mono') return v;
   return 'modern';
-}
-
-export function clockStyleClasses(style?: ClockStyle | null): string {
-  const effective = normalizeClockStyle(style);
-  return CLOCK_STYLE_OPTIONS.find((o) => o.id === effective)?.classes ?? 'font-sans font-semibold tracking-tight tabular-nums';
 }

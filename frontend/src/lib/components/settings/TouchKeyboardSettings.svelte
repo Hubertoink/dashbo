@@ -73,7 +73,7 @@
   summary { cursor: pointer; }
   .info { display: grid; place-items: center; width: 40px; height: 36px; border-radius: .6rem; color: #b6b9b9; }
   .info:hover { background: #ffffff10; color: white; }
-  .info span { display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font: 600 13px/1 Georgia, serif; }
+  .info span { display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font: 600 13px/1 var(--app-font); }
   .giphy label { display: grid; gap: .3rem; padding: .6rem 0; color: #ddd; }
   .giphy input { border-radius: .5rem; border: 1px solid #ffffff24; background: #262c2d; color: white; }
   .giphy a { color: var(--dashbo-accent-light); text-decoration: underline; }

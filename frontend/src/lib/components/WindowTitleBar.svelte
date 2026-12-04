@@ -125,7 +125,7 @@
 
 <style>
   .bar { position:fixed; z-index:2147483646; inset:0 0 auto; display:flex; align-items:stretch; height:32px;
-    width:100%; margin:0; border:0; padding:0; background:var(--caption-bg); color:var(--caption-ink); user-select:none; font:12px 'Segoe UI',sans-serif; }
+    width:100%; margin:0; border:0; padding:0; background:var(--caption-bg); color:var(--caption-ink); user-select:none; font:12px var(--app-font); }
   .drag { display:flex; align-items:center; gap:8px; padding-inline:10px; flex:1; }
   .drag img { width:16px; height:16px; pointer-events:none; }
   button { display:grid; place-items:center; width:46px; background:transparent; color:inherit; }

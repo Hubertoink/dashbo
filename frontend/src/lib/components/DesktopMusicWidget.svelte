@@ -321,13 +321,13 @@
 
 <style>
   .muso {
-    --ink: #e8e6e1; --dim: #aaa9a1; --mono: "Cascadia Mono", ui-monospace, monospace;
+    --ink: #e8e6e1; --dim: #aaa9a1;
     --accent: var(--dashbo-accent, #ff763f);
     --cover-width: clamp(72px, 42cqw, 184px); --card-pad: 6px; --record-gap: 12px;
     position: relative; container-type: inline-size; min-width: 0; overflow: hidden; color: var(--ink);
     background: radial-gradient(ellipse at 50% 30%, #282825 0%, #171716 48%, #111110 85%);
     border: 1px solid #ffffff1a; border-radius: 9px;
-    font: 14px/1.3 Inter, "Segoe UI", sans-serif; color-scheme: dark;
+    font: 14px/1.3 var(--app-font); color-scheme: dark;
   }
   header, footer { display: flex; align-items: center; padding-inline: 12px; }
   header { gap: 8px; padding-left: 12px; padding-right: 6px; }
@@ -336,7 +336,6 @@
   .with-record header { left: calc(var(--card-pad) + var(--cover-width) + var(--record-gap)); padding-left: 0; }
   header:has(.connection) { padding-block: 4px; }
   .connection { color: var(--dim); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
-  .wordmark, .room, .artist, .metadata { font-family: var(--mono); }
   .wordmark { font-size: 10px; text-transform: uppercase; letter-spacing: .15em; color: var(--ink); }
   .room { font-size: 10px; color: var(--dim); }
   .room, .album, .artist, .metadata, .track { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -383,7 +382,7 @@
   .device { border: 1px solid #ffffff24; background: #ffffff08; }
   .speaker-icon, .device-choice > svg { justify-self: center; color: var(--dim); }
   .device-caption { min-width: 0; display: grid; }
-  .control-label { font: 10px/1.3 var(--mono); color: var(--dim); }
+  .control-label { font: 10px/1.3 var(--app-font); color: var(--dim); }
   .device-name, .device-choice > span { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
   .chevron { width: 14px; justify-self: end; color: var(--dim); }
   .device-list { height: 100%; overflow: auto; overscroll-behavior: contain; }
@@ -391,7 +390,7 @@
   .device-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .device-choice .check, .readout { color: var(--dashbo-accent-light, var(--accent)); }
   .gain-caption { display: flex; align-items: center; justify-content: space-between; padding-inline: 2px; }
-  .readout { font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+  .readout { font: 12px/1.3 var(--app-font); font-variant-numeric: tabular-nums; }
   .adjust { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 5px; }
   .adjust button { width: 44px; height: 44px; position: relative; border-radius: 50%; }
   .adjust button::before { content: ''; position: absolute; inset: 6px; border: 1px solid #ffffff26; background: #ffffff08; border-radius: 50%; }

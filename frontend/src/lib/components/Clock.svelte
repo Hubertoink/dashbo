@@ -1,9 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { clockStyleClasses, type ClockStyle } from '$lib/clockStyle';
 
   export let tone: 'light' | 'dark' = 'light';
-  export let style: ClockStyle | null = null;
   export let showDate = false;
 
   let now = new Date();
@@ -20,7 +18,7 @@
 
 <div class={`${tone === 'dark' ? 'text-shadow-light' : 'text-shadow'} select-none`}>
   {#if showDate}<div class="date">{date}</div>{/if}
-  <div class={`${clockStyleClasses(style)} text-[92px] leading-none md:text-[120px]`} class:standby-time={showDate}>{time}</div>
+  <div class="font-semibold tracking-tight tabular-nums text-[92px] leading-none md:text-[120px]" class:standby-time={showDate}>{time}</div>
 </div>
 
 <style>

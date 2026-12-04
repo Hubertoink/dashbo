@@ -16,7 +16,7 @@
   import AccentPicker from './AccentPicker.svelte';
   import TouchKeyboardSettings from './TouchKeyboardSettings.svelte';
   import WidgetSettingsCard from '$lib/components/WidgetSettingsCard.svelte';
-  import { CLOCK_STYLE_OPTIONS, clockStyleClasses, type ClockStyle } from '$lib/clockStyle';
+  import { CLOCK_STYLE_OPTIONS, type ClockStyle } from '$lib/clockStyle';
   import {
     clearMusicDebugEntries,
     exportMusicDebugEntries,
@@ -62,7 +62,7 @@
   export let newsFeeds: NewsFeedId[];
   export let newsLinkTarget: import('$lib/api').NewsLinkTarget;
 
-  export let clockStyle: ClockStyle;
+  export let appFont: ClockStyle;
 
   export let edgeBaseUrl: string;
   export let edgeToken: string;
@@ -80,8 +80,6 @@
   export let isLocalhostUrl: (url: string) => boolean;
 
   export let dashboardGlassBlurEnabled: boolean;
-
-  export let dashboardTextStyle: ClockStyle;
 
   export let dashboardBgDimming: number;
 
@@ -343,28 +341,25 @@
       </div>
 
       <div>
-        <div class="text-sm text-white/80">Schriftstil</div>
+        <div class="text-sm text-white/80">Schriftart</div>
         <div class="mt-2 grid grid-cols-2 gap-2">
           {#each CLOCK_STYLE_OPTIONS as opt (opt.id)}
             <button
               type="button"
-              class="rounded-lg border px-3 py-2 text-left transition-colors {dashboardTextStyle === opt.id
+              class="rounded-lg border px-3 py-2 text-left transition-colors {appFont === opt.id
                 ? 'dashbo-choice'
                 : 'border-white/10 bg-white/5 hover:bg-white/10'}"
-              aria-pressed={dashboardTextStyle === opt.id}
-              on:click={() => (dashboardTextStyle = opt.id)}
-              disabled={!authed}
+              aria-pressed={appFont === opt.id}
+              on:click={() => (appFont = opt.id)}
+              disabled={!authed || !settings}
             >
-              <div class={`text-2xl leading-none ${clockStyleClasses(opt.id)} text-shadow`}>Mo 30</div>
+              <div class="text-2xl leading-none tabular-nums" data-app-font={opt.id}>Mo 12:34</div>
               <div class="mt-1 text-xs text-white/60">{opt.label}</div>
             </button>
           {/each}
         </div>
 
-        <div class="mt-2 flex items-center gap-2">
-
-          <div class="text-xs text-white/40">Gilt für Kalender & Tagesliste.</div>
-        </div>
+        <p class="mt-2 text-xs text-white/50">Gilt für alle Ansichten in deinem Profil.</p>
       </div>
     </div>
   </WidgetSettingsCard>
@@ -1134,42 +1129,4 @@
     </div>
   </WidgetSettingsCard>
   {/if}
-
-  <!-- Uhrzeit Widget -->
-  <WidgetSettingsCard
-    title="Uhrzeit"
-    icon="🕒"
-    kicker="clock"
-    enabled={true}
-    widgetKey="clock"
-    showToggle={false}
-    on:hover={(e) => (highlightWidget = e.detail.key)}
-  >
-    <div class="space-y-3">
-      <div class="text-sm text-white/80">Stil</div>
-
-      <div class="grid grid-cols-2 gap-2">
-        {#each CLOCK_STYLE_OPTIONS as opt (opt.id)}
-          <button
-            type="button"
-            class="rounded-lg border px-3 py-2 text-left transition-colors {clockStyle === opt.id
-              ? 'dashbo-choice'
-              : 'border-white/10 bg-white/5 hover:bg-white/10'}"
-            aria-pressed={clockStyle === opt.id}
-              on:click={() => (clockStyle = opt.id)}
-            disabled={!authed}
-          >
-            <div class={`text-2xl leading-none ${clockStyleClasses(opt.id)} text-shadow`}>12:34</div>
-            <div class="mt-1 text-xs text-white/60">{opt.label}</div>
-          </button>
-        {/each}
-      </div>
-
-      <div class="flex items-center gap-2">
-
-
-        <div class="text-xs text-white/40">Bestimmt die Uhr im Dashboard und im Standby.</div>
-      </div>
-    </div>
-  </WidgetSettingsCard>
 </div>
