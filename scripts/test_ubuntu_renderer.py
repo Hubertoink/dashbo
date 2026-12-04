@@ -53,24 +53,20 @@ def exercise():
     def button(label):
         return wait_for(label, lambda n: n.getRole() == pyatspi.ROLE_PUSH_BUTTON and n.name == label)
 
-    def type_into(node, text):
-        if not node.queryComponent().grabFocus():
-            raise RuntimeError(f"Cannot focus the {node.getRoleName()} input")
-        subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True)
-        subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "12", text], check=True)
-
     def activate(node):
         action = node.queryAction()
         if not action.nActions or not action.doAction(0):
             raise RuntimeError(f"Cannot activate {node.name}")
 
-    login = button("Anmelden")
+    button("Anmelden")
     username = wait_for("username", lambda n: n.getRole() != pyatspi.ROLE_PASSWORD_TEXT
                         and n.getState().contains(pyatspi.STATE_EDITABLE))
-    password = wait_for("password", lambda n: n.getRole() == pyatspi.ROLE_PASSWORD_TEXT)
-    type_into(username, EMAIL)
-    type_into(password, PASSWORD)
-    activate(login)
+    if not username.queryComponent().grabFocus():
+        raise RuntimeError("Cannot focus the login input")
+    # Keep typing, focus changes and submit on the X input queue. An AT-SPI
+    # focus or button action can overtake keystrokes WebKit has not handled yet.
+    for keys, value in [("type", EMAIL), ("key", "Tab"), ("type", PASSWORD), ("key", "Return")]:
+        subprocess.run(["xdotool", keys, "--clearmodifiers", "--delay", "20", value], check=True)
     activate(button("Muso öffnen"))
     print("WebKit rendered Login and the authenticated dashboard; activated its Muso button.", flush=True)
 
