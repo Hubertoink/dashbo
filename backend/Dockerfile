@@ -14,7 +14,16 @@ RUN set -eu; \
     rm /tmp/node-security.tar.gz; \
     node -e "const a=process.versions.node.split('.').map(Number),b='22.23.5'.split('.').map(Number);if(a[0]!==b[0]||a[1]<b[1]||(a[1]===b[1]&&a[2]<b[2]))process.exit(1)"
 
+FROM rust:alpine AS voice-build
+RUN apk add --no-cache build-base
+WORKDIR /voice
+COPY voice/Cargo.toml voice/Cargo.lock ./
+COPY voice/src ./src
+RUN cargo build --release --locked
+
 FROM node-security-base
+COPY --from=voice-build /voice/target/release/dashbo-voice /usr/local/bin/dashbo-voice
+RUN apk add --no-cache tzdata
 
 WORKDIR /app
 

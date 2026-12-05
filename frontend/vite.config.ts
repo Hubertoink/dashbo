@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
       workbox: {
         // Keep default glob patterns (incl. images) and just raise the size limit
         // so large background images don't break the build.
+        globIgnores: ['voice-vad/**', '**/node_modules/**', '**/sw.js', '**/workbox-*.js'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: '/'
       },

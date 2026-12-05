@@ -29,6 +29,7 @@ function createApp() {
       origin: corsOrigin === '*' ? true : corsOrigin,
     })
   );
+  app.use('/voice', require('./routes/voice').voiceRouter);
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/health', (_req, res) => {

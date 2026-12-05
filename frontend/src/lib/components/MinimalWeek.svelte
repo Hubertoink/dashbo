@@ -42,6 +42,7 @@
   let tasks: TodoItemDto[] = [];
   let editingTask: TodoItemDto | null = null;
   let mounted = false;
+  let compact = false;
   let taskRequest = 0;
   async function loadTasks(enabled:boolean) {
     const request = ++taskRequest;
@@ -54,17 +55,21 @@
   $: if (mounted) void loadTasks(todoEnabled);
   onMount(()=>{
     mounted=true;
+    const media = matchMedia('(max-width:900px)');
+    const resize = () => { compact = media.matches; };
+    resize();
+    media.addEventListener('change', resize);
     const refresh=()=>void loadTasks(todoEnabled);
     window.addEventListener('todos-changed',refresh);
     const timer=setInterval(refresh,60_000);
-    return ()=>{mounted=false;animation?.cancel();++taskRequest;clearInterval(timer);window.removeEventListener('todos-changed',refresh);};
+    return ()=>{mounted=false;media.removeEventListener('change', resize);animation?.cancel();++taskRequest;clearInterval(timer);window.removeEventListener('todos-changed',refresh);};
   });
   const dateLabel = new Intl.DateTimeFormat('de-DE',{weekday:'long',day:'numeric',month:'long'});
   const clock = new Intl.DateTimeFormat('de-DE',{hour:'2-digit',minute:'2-digit'});
   function offset(date:Date, days:number) { return new Date(date.getFullYear(),date.getMonth(),date.getDate()+days); }
   $: monday = offset(selectedDate,-((selectedDate.getDay()+6)%7));
-  $: week = Array.from({length:7},(_,i) => {
-    const date=offset(monday,i), end=offset(date,1).getTime();
+  $: daysInRange = Array.from({length:compact ? 21 : 7},(_,i) => {
+    const date=offset(monday,compact ? i - 7 : i), end=offset(date,1).getTime();
     const entries=events.filter(e => Date.parse(e.startAt)<end && (Date.parse(e.startAt)>=+date || (e.endAt && Date.parse(e.endAt)>+date)))
       .sort((a,b)=>Number(b.allDay)-Number(a.allDay) || Date.parse(a.startAt)-Date.parse(b.startAt));
     const dayTasks=tasks.filter(item=>{
@@ -73,24 +78,63 @@
     });
     return {date,entries,tasks:dayTasks,holidays:holidays.filter(h=>h.date===toDateInputValue(date))};
   });
+  $: week = compact ? daysInRange.slice(7,14) : daysInRange;
   $: selected = week.find(day=>sameDay(day.date,selectedDate))!;
   $: weekDistance=Math.round((+monday - +offset(now,-((now.getDay()+6)%7)))/604800000);
   $: weekLabel=weekDistance===0?'Diese Woche':weekDistance===1?'Nächste Woche':weekDistance===-1?'Letzte Woche':
     monday.toLocaleDateString('de-DE',{day:'numeric',month:'short'})+' – '+week[6].date.toLocaleDateString('de-DE',{day:'numeric',month:'short'});
   let departing: typeof week | null = null;
   let forward = true;
-  $: pages = departing ? (forward ? [departing, week] : [week, departing]) : [week];
+  $: pages = compact ? [daysInRange] : departing ? (forward ? [departing, week] : [week, departing]) : [week];
 
   function revealDay(node: HTMLElement, date: Date) {
-    function update(value: Date) {
+    let timer: ReturnType<typeof setTimeout>;
+    let touching = false;
+    let active = true;
+    async function update(value: Date) {
+      await tick();
+      if (!active || !compact) return;
       const day = node.querySelector<HTMLElement>('[data-date="' + toDateInputValue(value) + '"]');
-      if (day && node.scrollWidth > node.clientWidth) node.scrollLeft = day.offsetLeft;
+      if (day) node.scrollLeft = day.offsetLeft;
     }
-    void tick().then(() => update(date));
-    return { update };
+    function settle() {
+      if (!compact || touching || !active) return;
+      const columns = Array.from(node.querySelectorAll<HTMLElement>('article'));
+      if (!columns.length) return;
+      const left = node.scrollLeft;
+      const first = columns.reduce((a,b) => Math.abs(a.offsetLeft-left) <= Math.abs(b.offsetLeft-left) ? a : b);
+      node.style.removeProperty('scroll-snap-type');
+      if (Math.abs(left - first.offsetLeft) > 1) {
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        node.scrollTo({left:first.offsetLeft, behavior:reduced ? 'instant' : 'smooth'});
+        return;
+      }
+      const date = new Date(first.dataset.date + 'T00:00:00');
+      if (!week.some(day => sameDay(day.date,date))) onSelect(date);
+    }
+    function schedule() {
+      clearTimeout(timer);
+      timer = setTimeout(settle, 160);
+    }
+    function touchStart() { touching = true; clearTimeout(timer); node.style.removeProperty('scroll-snap-type'); }
+    function touchEnd(e: TouchEvent) { touching = !!e.touches.length; schedule(); }
+    node.addEventListener('scroll', schedule, {passive:true});
+    node.addEventListener('touchstart', touchStart, {passive:true});
+    node.addEventListener('touchend', touchEnd, {passive:true});
+    node.addEventListener('touchcancel', touchEnd, {passive:true});
+    void update(date);
+    return { update, destroy() {
+      active = false;
+      clearTimeout(timer);
+      node.removeEventListener('scroll', schedule);
+      node.removeEventListener('touchstart', touchStart);
+      node.removeEventListener('touchend', touchEnd);
+      node.removeEventListener('touchcancel', touchEnd);
+    }};
   }
 
   async function navigate(date: Date) {
+    if (compact) { onSelect(date); return; }
     if (departing) {
       queued = date;
       return;
@@ -121,8 +165,7 @@
     if (next && !sameDay(next, selectedDate)) void navigate(next);
   }
   type WeekTouch = {
-    id: number; x: number; y: number; movingSince: number | null;
-    canScrollLeft: boolean; canScrollRight: boolean;
+    id: number; x: number; y: number;
   };
   let touch: WeekTouch | null = null;
 
@@ -144,7 +187,7 @@
     if (mode === WheelEvent.DOM_DELTA_LINE) distance *= parseFloat(getComputedStyle(days).lineHeight) || 16;
     if (mode === WheelEvent.DOM_DELTA_PAGE) distance *= days.clientWidth;
     event.preventDefault();
-    // Proximity snapping can otherwise swallow small wheel increments.
+    // Restore snapping after the wheel motion settles.
     days.style.scrollSnapType = 'none';
     days.scrollLeft += distance;
   }
@@ -154,13 +197,8 @@
     if (event.touches.length !== 1 || !(event.target instanceof Element) ||
         event.target.closest('nav, .weather')) return;
     const finger = event.touches[0];
-    const days = event.target.closest<HTMLElement>('.days');
-    days?.style.removeProperty('scroll-snap-type');
-    touch = {
-      id: finger.identifier, x: finger.clientX, y: finger.clientY, movingSince: null,
-      canScrollLeft: !!days && days.scrollLeft > 2,
-      canScrollRight: !!days && days.scrollWidth - days.clientWidth - days.scrollLeft > 2
-    };
+    if (compact && event.target.closest('.days')) return;
+    touch = {id:finger.identifier, x:finger.clientX, y:finger.clientY};
   }
 
   function trackSwipe(event: TouchEvent) {
@@ -173,7 +211,6 @@
     const dy = Math.abs(finger.clientY - touch.y);
     const dx = Math.abs(finger.clientX - touch.x);
     if (dy > 12 && dy > dx) touch = null;
-    else if (dx > 8) touch.movingSince ??= event.timeStamp;
   }
 
   function finishSwipe(event: TouchEvent) {
@@ -184,11 +221,6 @@
     const dx = finger.clientX - start.x;
     const distance = Math.abs(dx);
     if (distance < 52 || distance < 1.5 * Math.abs(finger.clientY - start.y)) return;
-
-    // Inside a scrollable week, leave ordinary day-by-day pans to the browser.
-    const withinWeek = dx < 0 ? start.canScrollRight : start.canScrollLeft;
-    const duration = Math.max(1, event.timeStamp - (start.movingSince ?? event.timeStamp));
-    if (withinWeek && (distance < Math.min(150, innerWidth * .32) || distance / duration < .55)) return;
 
     if (event.cancelable) event.preventDefault();
     void navigate(offset(queued ?? selectedDate, dx < 0 ? 7 : -7));
@@ -226,7 +258,7 @@
     </div>
     <div class="week-window">
       <div class="week-band" bind:this={band}>
-        {#each pages as page (page[0].date.getTime())}
+        {#each pages as page (compact ? 'mobile' : page[0].date.getTime())}
           <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}
             on:wheel|nonpassive={scrollWeekWithWheel}>
             {#each page as day (day.date.getTime())}
@@ -339,9 +371,13 @@
   @media(max-width:900px){
     .minimal-week {--week-bottom:env(safe-area-inset-bottom,0px);}
     .week-window {--week-gap:6vw;}
-    .days {grid-template-columns:repeat(7,minmax(144px,42vw));height:44vh;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;gap:6vw;}
+    .days {--day-gap:clamp(12px,3vw,24px);grid-template-columns:none;grid-auto-flow:column;
+      grid-auto-columns:calc((100% - 3 * var(--day-gap)) / 4);height:44vh;
+      overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;gap:var(--day-gap);}
     article {scroll-snap-align:start;}
   }
+  @media(max-width:700px){.days {grid-auto-columns:calc((100% - 2 * var(--day-gap)) / 3);}}
+  @media(max-width:480px){.days {grid-auto-columns:calc((100% - var(--day-gap)) / 2);}}
   @media(max-width:600px){
     .minimal-week {--week-edge:16px;--week-top:max(20px,env(safe-area-inset-top));gap:24px;overflow-y:auto;}
     .toolbar {display:grid;gap:8px;margin-bottom:12px;}

@@ -1155,6 +1155,11 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS persons_user_id_idx ON persons (user_id);
   `);
 
+  await p.query(`CREATE TABLE IF NOT EXISTS voice_credentials (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    encrypted_key BYTEA NOT NULL, verification JSONB NOT NULL
+  )`);
+
   // Scribble notes (handwritten family notes)
   await p.query(`
     CREATE TABLE IF NOT EXISTS scribbles (
@@ -1168,6 +1173,8 @@ async function initDb() {
       pinned BOOLEAN NOT NULL DEFAULT FALSE
     );
   `);
+
+  await p.query('ALTER TABLE scribbles ADD COLUMN IF NOT EXISTS note_text TEXT;');
 
   // Ensure calendar_id exists for older installations where scribbles pre-dated calendars
   await p.query(`

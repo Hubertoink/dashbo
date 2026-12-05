@@ -994,12 +994,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashbo-voice"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "dashbohub"
 version = "0.2.23"
 dependencies = [
  "base64 0.22.1",
  "bcrypt",
  "chrono",
+ "dashbo-voice",
  "gtk",
  "half",
  "hound",
@@ -1019,7 +1032,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tokio",
- "tungstenite",
  "uuid",
  "webkit2gtk",
  "windows-sys 0.61.2",

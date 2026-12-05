@@ -40,7 +40,8 @@ scribblesRouter.post('/', requireAuth, attachUserContext, async (req, res) => {
   }
 
   const schema = z.object({
-    imageData: z.string().min(1).max(2 * 1024 * 1024), // Max ~2MB base64
+    text: z.string().trim().min(1).max(4000).optional(),
+    imageData: z.string().min(1).max(2 * 1024 * 1024).optional(), // Max ~2MB base64
     authorName: z.string().max(100).optional(),
     expiresInDays: z.number().int().min(1).max(30).optional(),
   });
@@ -50,10 +51,10 @@ scribblesRouter.post('/', requireAuth, attachUserContext, async (req, res) => {
     return res.status(400).json({ error: 'invalid_body', details: parsed.error.issues });
   }
 
-  const { imageData, authorName, expiresInDays } = parsed.data;
+  const { imageData, text, authorName, expiresInDays } = parsed.data;
 
   // Validate base64 image format
-  if (!imageData.startsWith('data:image/')) {
+  if (Boolean(text) === Boolean(imageData) || (imageData && !imageData.startsWith('data:image/'))) {
     return res.status(400).json({ error: 'invalid_image', message: 'Image must be base64 encoded' });
   }
 
@@ -63,7 +64,7 @@ scribblesRouter.post('/', requireAuth, attachUserContext, async (req, res) => {
   }
 
   try {
-    const scribble = await createScribble({ calendarId, userId, imageData, authorName, expiresAt });
+    const scribble = await createScribble({ calendarId, userId, imageData, text, authorName, expiresAt });
     res.status(201).json({ scribble });
   } catch (e) {
     console.error('[scribbles] create failed', { userId, calendarId }, e);

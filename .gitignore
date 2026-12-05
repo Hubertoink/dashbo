@@ -3,6 +3,7 @@ node_modules/
 **/node_modules/
 
 # Builds
+/backend/voice/target/
 /src-tauri/target/
 /src-tauri/gen/
 **/dist/

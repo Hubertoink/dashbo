@@ -1,4 +1,4 @@
-use crate::store::Result;
+use crate::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{

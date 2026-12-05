@@ -1626,7 +1626,6 @@
     {#if isDesktop()}
       <div inert={installingUpdate}><DesktopProfiles {me} /></div>
       <DesktopUpdateSettings bind:installing={installingUpdate} />
-      {#if me}{#key me.id}<div inert={installingUpdate}><VoiceSettings profileId={String(me.id)} /></div>{/key}{/if}
     {:else}
     <AccountSection
       {authed}
@@ -1704,6 +1703,7 @@
     </section>
 
     {/if}
+    {#if me}{#key me.id}<div inert={installingUpdate}><VoiceSettings profileId={String(me.id)} /></div>{/key}{/if}
   </div>
   <div inert={installingUpdate} class="max-w-3xl mx-auto px-4 pb-6">
     {#if showFirstRunWizard && !isDesktop()}

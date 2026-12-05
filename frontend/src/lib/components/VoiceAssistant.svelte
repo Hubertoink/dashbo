@@ -3,8 +3,8 @@
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { afterNavigate, beforeNavigate } from '$app/navigation';
-  import { desktopRequest } from '$lib/desktop';
-  import { createDesktopTextNote, createTodo, getStoredToken } from '$lib/api';
+  import { desktopRequest, isDesktop } from '$lib/desktop';
+  import { voiceRequest, createVoiceTextNote, createTodo, getStoredToken } from '$lib/api';
   import { createVoiceEvent, readVoiceDay, readNextVoiceEvent, voiceCalendarCatalog } from '$lib/voiceCalendar';
   import { prepareCalendarChange, chooseCalendarChange, applyCalendarChange, type CalendarChangeArgs, type CalendarChangeStep } from '$lib/voiceCalendarChange';
   import { isBinaryClarification, matchSpokenCalendarAnswer } from '$lib/voiceCalendarAnswer';
@@ -134,7 +134,7 @@
     };
     async function listen() {
       if (!valid()) return;
-      const [model, config] = await Promise.all([getWakeWordStatus(), desktopRequest<{configured:boolean}>('/desktop/voice/config')]);
+      const [model, config] = await Promise.all([getWakeWordStatus(), voiceRequest<{configured:boolean}>('config')]);
       if (!valid() || !model.trained || !config.configured) return;
       // Wait until the physical speaker queue has drained before reopening input.
       const drain = speakerQuietAt - performance.now();
@@ -145,8 +145,8 @@
     void listen().catch(failed);
   }
 
-  function post<T>(action: string, value: unknown) {
-    return desktopRequest<T>('/desktop/voice/' + action, {method:'POST', body:JSON.stringify(value)});
+  function post<T>(action: 'command' | 'speak', value: unknown) {
+    return voiceRequest<T>(action, {method:'POST', body:JSON.stringify(value)});
   }
   function dismissToastLater() {
     clearTimeout(toastTimer);
@@ -444,10 +444,14 @@
       const catalog = pending || pendingHue ? null : await voiceCalendarCatalog();
       if (!currentTurn()) return;
       const musicContext = {offers:Boolean(offered || playedMusic?.pair),offerCount:offered?.items.length ?? 0,played:Boolean(playedMusic)};
-      const reply = await post<Reply>('command', {...request,context,catalog,selectedDate:conversationDay,musicContext,calendarReply:pending?.kind,hueReply:!!pendingHue,hueContext:hueMemoryFresh(recentHue)});
+      const reply = await post<Reply>('command', {...request,context,catalog,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,selectedDate:conversationDay,musicContext,calendarReply:pending?.kind,hueReply:!!pendingHue,hueContext:hueMemoryFresh(recentHue)});
       if (!currentTurn()) return;
       phase = 'acting';
       const {action} = reply;
+      if (!isDesktop() && ['control_hue','play_music','list_music_crates'].includes(action.name)) {
+        await respond('Für Sprachbefehle an Muso und Philips Hue öffne Dashbo auf dem Desktop.', 'info', current);
+        return;
+      }
       if (action.name === 'no_command') { endWithoutCommand(); return; }
       if (action.name!=='control_hue' && action.name!=='hue_prompt_reply') recentHue=null;
       if (pendingHue) {
@@ -503,7 +507,7 @@
         }
         else if (action.name === 'create_note') {
           const text = action.args.text.trim();
-          const {scribble} = await createDesktopTextNote(text);
+          const {scribble} = await createVoiceTextNote(text);
           if (!scribble?.id || scribble.text !== text) throw new Error('Das Speichern der Notiz wurde nicht bestätigt.');
           window.dispatchEvent(new Event('scribbles-changed'));
           message = 'Notiz gespeichert.';
@@ -669,7 +673,7 @@
       const device = audioContext ??= new AudioContext();
       await device.resume();
       if (current !== revision) return;
-      const config = await desktopRequest<{configured:boolean}>('/desktop/voice/config');
+      const config = await voiceRequest<{configured:boolean}>('config');
       if (current !== revision) return;
       if (!config.configured) {
         releaseInput();
@@ -792,7 +796,7 @@
   onMount(() => {
     session = getStoredToken();
     const preferenceChanged = () => {
-      wakeEnabled = readWakeWordEnabled(profileId);
+      wakeEnabled = isDesktop() && readWakeWordEnabled(profileId);
       if (!wakeEnabled) {
         stopWakeListener();
         if (wakeTurn) cancel();

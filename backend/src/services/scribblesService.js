@@ -16,7 +16,7 @@ async function listScribbles({ calendarId, limit = 10 }) {
   );
 
   const result = await pool.query(
-    `SELECT id, user_id, image_data, author_name, created_at, expires_at, pinned
+    `SELECT id, user_id, image_data, note_text, author_name, created_at, expires_at, pinned
      FROM scribbles
      WHERE calendar_id = $1
      ORDER BY pinned DESC, created_at DESC
@@ -33,7 +33,7 @@ async function listScribbles({ calendarId, limit = 10 }) {
 async function getScribble({ calendarId, scribbleId }) {
   const pool = getPool();
   const result = await pool.query(
-    `SELECT id, user_id, image_data, author_name, created_at, expires_at, pinned
+    `SELECT id, user_id, image_data, note_text, author_name, created_at, expires_at, pinned
      FROM scribbles
      WHERE id = $1 AND calendar_id = $2`,
     [scribbleId, calendarId]
@@ -46,7 +46,7 @@ async function getScribble({ calendarId, scribbleId }) {
 /**
  * Create a new scribble. Enforces max limit per user.
  */
-async function createScribble({ calendarId, userId, imageData, authorName, expiresAt }) {
+async function createScribble({ calendarId, userId, imageData, text, authorName, expiresAt }) {
   const pool = getPool();
 
   // Check current count and delete oldest if over limit
@@ -71,10 +71,10 @@ async function createScribble({ calendarId, userId, imageData, authorName, expir
   }
 
   const result = await pool.query(
-    `INSERT INTO scribbles (calendar_id, user_id, image_data, author_name, expires_at)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, user_id, image_data, author_name, created_at, expires_at, pinned`,
-    [calendarId, userId, imageData, authorName || null, expiresAt || null]
+    `INSERT INTO scribbles (calendar_id, user_id, image_data, note_text, author_name, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, user_id, image_data, note_text, author_name, created_at, expires_at, pinned`,
+    [calendarId, userId, imageData || '', text || null, authorName || null, expiresAt || null]
   );
 
   return mapRow(result.rows[0]);
@@ -120,6 +120,7 @@ function mapRow(row) {
     id: Number(row.id),
     userId: Number(row.user_id),
     imageData: row.image_data,
+    text: row.note_text,
     authorName: row.author_name,
     createdAt: row.created_at?.toISOString() ?? null,
     expiresAt: row.expires_at?.toISOString() ?? null,

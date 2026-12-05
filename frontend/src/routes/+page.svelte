@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { desktopRequest, isDesktop } from '$lib/desktop';
+  import { isDesktop } from '$lib/desktop';
+  import { voiceRequest } from '$lib/api';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { fade, fly } from 'svelte/transition';
@@ -711,11 +712,9 @@
       }
       if (session !== getStoredToken()) return;
       voiceProfileId = String(me.id);
-      if (isDesktop()) {
-        void desktopRequest<{configured: boolean}>('/desktop/voice/config')
-          .then(config => { voiceConfigured = session === getStoredToken() && config.configured; })
-          .catch(() => { voiceConfigured = false; });
-      }
+      void voiceRequest<{configured: boolean}>('config')
+        .then(config => { voiceConfigured = session === getStoredToken() && config.configured; })
+        .catch(() => { voiceConfigured = false; });
 
       loadLocalWidgetToggles();
 
@@ -1152,7 +1151,7 @@
   {/if}
 
 
-  {#if isDesktop() && voiceConfigured && voiceProfileId && !plannerOpen}
+  {#if voiceConfigured && voiceProfileId && !plannerOpen}
     <div class="voice-dock" class:standby-hidden={(standbyMode || upcomingMode) && !voiceActive}>
       <VoiceAssistant profileId={voiceProfileId} bind:active={voiceActive}
         selectedDay={toDateInputValue(selectedDate)} />

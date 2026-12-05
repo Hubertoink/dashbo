@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { desktopRequest } from '$lib/desktop';
+  import { onMount, onDestroy } from 'svelte';
+  import { isDesktop } from '$lib/desktop';
+  import { voiceRequest } from '$lib/api';
   import { settingsDraft } from '$lib/settingsDraft';
   import { readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
   import WakeWordSettings from './WakeWordSettings.svelte';
@@ -24,7 +25,7 @@
 
   async function load() {
     try {
-      config = await desktopRequest<Config>('/desktop/voice/config');
+      config = await voiceRequest<Config>('config');
       ready = true;
       error = '';
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
@@ -40,11 +41,16 @@
   $: if (ready) draft.track('voice-key', 'OpenAI-Sprachsteuerung', revision,
     key.trim() || remove ? revision + 1 : revision, commit);
 
+  onDestroy(() => {
+    draft.forget('voice-key');
+    draft.forget('voice-auto-send');
+  });
+
   async function checkSaved() {
     checking = true;
     error = '';
     try {
-      config = await desktopRequest<Config>('/desktop/voice/check', {method:'POST'});
+      config = await voiceRequest<Config>('check', {method:'POST'});
       checkFailed = false;
     } catch (e) {
       checkFailed = true;
@@ -55,7 +61,7 @@
     writing = true;
     error = '';
     try {
-      const result = await desktopRequest<SaveResult>('/desktop/voice/config', {
+      const result = await voiceRequest<SaveResult>('config', {
         method:'PUT', body:JSON.stringify({key: remove ? '' : key.trim()})
       });
       if (!result.saved) {
@@ -111,11 +117,11 @@
         <button type="button" class="check" disabled={writing || checking || !!key.trim() || remove} on:click={checkSaved}>Verbindung prüfen</button>
         <label class="flex items-center gap-2 text-xs"><input type="checkbox" disabled={writing || checking} bind:checked={remove} on:change={() => {attempt = null;}} /> Gespeicherten Schlüssel entfernen</label>
       </div>{/if}
-      <p class="text-xs leading-relaxed text-white/55">Beim Speichern prüft Dashbo den Zugriff auf die Modellinformationen. Der Schlüssel liegt für dieses Dashbo-Profil im Schlüsselspeicher des Betriebssystems.
+      <p class="text-xs leading-relaxed text-white/55">Beim Speichern prüft Dashbo den Zugriff auf die Modellinformationen. {isDesktop() ? 'Der Schlüssel liegt für dieses Dashbo-Profil im Schlüsselspeicher des Betriebssystems.' : 'Dashbo speichert deinen Schlüssel verschlüsselt auf dem Server für dein Benutzerkonto. Die Nutzung wird über dein OpenAI-Konto abgerechnet.'}
         <a class="underline" href="https://platform.openai.com/api-keys" rel="noopener noreferrer" target="_blank">API-Schlüssel verwalten ↗</a></p>
     {:else if error}<p role="status">{error} <button type="button" class="underline" on:click={load}>Erneut laden</button></p>{/if}
   </div>
-  <WakeWordSettings {profileId} needsApiKey={ready && !config.configured} />
+  {#if isDesktop()}<WakeWordSettings {profileId} needsApiKey={ready && !config.configured} />{/if}
 </section>
 <style>
   .auto-send { display:flex; align-items:center; justify-content:space-between; gap:1rem; min-height:44px; cursor:pointer; }

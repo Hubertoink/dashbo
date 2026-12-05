@@ -934,8 +934,12 @@ export async function fetchScribbles(): Promise<ScribblesResponseDto> {
   return api<ScribblesResponseDto>('/scribbles');
 }
 
-export function createDesktopTextNote(text: string) {
-  return desktopRequest<{scribble: ScribbleDto}>('/scribbles', {
+export function voiceRequest<T>(action: 'config' | 'check' | 'speak' | 'command', init?: RequestInit) {
+  return api<T>((isDesktop() ? '/desktop/voice/' : '/voice/') + action, init);
+}
+
+export function createVoiceTextNote(text: string) {
+  return api<{scribble: ScribbleDto}>('/scribbles', {
     method:'POST', body:JSON.stringify({text})
   });
 }

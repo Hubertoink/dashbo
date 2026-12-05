@@ -33,6 +33,10 @@ Mittwald sollte ENV Variablen/Secrets pro Projekt/Service unterstützen. Nutze a
 **Ports (häufig kann Mittwald Ports intern mappen)**
 - `BACKEND_PORT=3000`
 
+**OpenAI-Sprachsteuerung im Web**
+
+Das Backend braucht `VOICE_KEY_ENCRYPTION_KEY` zum Verschlüsseln der persönlichen OpenAI-Schlüssel. Einmalig mit `openssl rand -base64 32` erzeugen, als Backend-Secret setzen und für Updates und Wiederherstellungen aufbewahren. Die Benutzer hinterlegen ihren eigenen OpenAI-Schlüssel unter **Einstellungen → Sprachsteuerung**. Das Mikrofon benötigt HTTPS oder localhost.
+
 **Optional**
 - OpenWeatherMap: `OWM_API_KEY` usw.
 

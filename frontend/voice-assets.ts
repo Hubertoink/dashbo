@@ -16,7 +16,7 @@ export function voiceAssets(): Plugin {
   let embed = false;
   return {
     name: 'local-voice-assets',
-    configResolved(config) { embed = config.mode === 'desktop' && !config.build.ssr; },
+    configResolved(config) { embed = !config.build.ssr; },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split('?')[0];
