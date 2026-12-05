@@ -918,15 +918,11 @@
       {#each days as day (dateKey(day))}
         {@const k = dateKey(day)}
         {@const isToday = sameDay(day, new Date())}
-        {@const holidayName = (holidaysByDay.get(k) ?? [])[0]?.title ?? ''}
         <div class={`px-2 py-1 border-l border-white/10 ${isToday ? 'bg-white/5' : ''}`}>
           <div class="flex items-baseline justify-between">
             <span class="text-xs font-semibold tracking-wide">{formatGermanDayLabel(day)}</span>
             <span class={`text-sm font-bold ${isToday ? 'text-white' : 'text-white/80'}`}>{day.getDate()}.</span>
           </div>
-          {#if holidayName}
-            <div class="text-[11px] text-amber-300/80 truncate mt-0.5" title={holidayName}>{holidayName}</div>
-          {/if}
         </div>
       {/each}
     </div>
@@ -938,11 +934,12 @@
         {@const allDayEvents = allDayByDay.get(k) ?? []}
         {@const daySuggestions = suggestionsByDay.get(k) ?? []}
         {@const dayTodos = todosByDay.get(k) ?? []}
+        {@const holidayName = holidaysByDay.get(k)?.map(h => h.title).join(' · ')}
         {@const isDragOver = (todoDragOverDayKey ?? dragOverDay) === k}
         <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
         <div
           data-weekplanner-daykey={k}
-          class="px-2 py-2 border-l border-white/10 min-h-[64px] text-left transition cursor-pointer {isDragOver ? 'bg-emerald-500/20 ring-2 ring-emerald-400/50 ring-inset' : todoDragActive ? 'bg-emerald-500/10 ring-1 ring-emerald-400/25 ring-inset' : 'hover:bg-white/5'}"
+          class="flex items-start px-2 py-2 border-l border-white/10 min-h-[64px] text-left transition cursor-pointer {isDragOver ? 'bg-emerald-500/20 ring-2 ring-emerald-400/50 ring-inset' : todoDragActive ? 'bg-emerald-500/10 ring-1 ring-emerald-400/25 ring-inset' : 'hover:bg-white/5'}"
           on:click|self={() => onAddAllDayEvent(day)}
           on:dblclick|self={() => onAddTodo(day)}
           on:dragover={(e) => {
@@ -969,7 +966,7 @@
             }
           }}
         >
-          <div class="space-y-1 max-h-[120px] overflow-y-auto pr-1">
+          <div class="min-w-0 flex-1 space-y-1 max-h-[120px] overflow-y-auto pr-1">
             {#each allDayEvents as e (e.occurrenceId ?? `${e.id}:${e.startAt}`)}
               {@const color = eventBaseColor(e)}
               {@const cont = isContinuation(e, day)}
@@ -1067,6 +1064,10 @@
               </div>
             {/each}
           </div>
+          {#if holidayName}
+            <button type="button" class="truncate text-right text-[11px] {tone === 'dark' ? 'text-amber-800' : 'text-amber-300/80'} {allDayEvents.length || dayTodos.length || daySuggestions.length ? 'max-w-[45%]' : 'max-w-full'}"
+              title={holidayName} on:click={() => onAddAllDayEvent(day)}>{holidayName}</button>
+          {/if}
         </div>
       {/each}
     </div>

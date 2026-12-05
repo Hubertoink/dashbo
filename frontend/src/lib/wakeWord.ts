@@ -1,5 +1,6 @@
 import { desktopRequest } from './desktop';
 import { installVoiceWorklet } from './voiceWorklet';
+import { openVoiceMicrophone } from './voiceMicrophone';
 import { encodePcm, joinFrames, quantize, trimWakeWordSample, wavRecording } from './wakeWordAudio';
 
 export type WakeWordStatus = {trained:boolean; phrase:string|null; sampleCount:number};
@@ -34,8 +35,7 @@ function asError(reason: unknown) {
 /** Audio never goes to the speakers. Stopping this input leaves the context available for TTS. */
 async function openInput(signal: AbortSignal, frame: (pcm:Int16Array)=>void, fail: (error:Error)=>void, gestureContext?:AudioContext, existingStream?:MediaStream): Promise<Input> {
   signal.throwIfAborted();
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Das Mikrofon ist nicht verfügbar.');
-  const stream = existingStream ?? await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, echoCancellation:true, noiseSuppression:true}});
+  const stream = existingStream ?? await openVoiceMicrophone(undefined, {channelCount:1});
   let context: AudioContext | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   let worklet: AudioWorkletNode | undefined;

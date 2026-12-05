@@ -26,6 +26,10 @@ export type EventDto = {
   updatedAt: string;
 };
 
+export function eventColor(event: EventDto) {
+  return event.tag?.color ?? event.persons?.[0]?.color ?? event.person?.color;
+}
+
 export type OutlookStatusDto = {
   connected: boolean;
   expiresAt: string | null;

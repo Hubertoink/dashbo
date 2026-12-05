@@ -1,15 +1,20 @@
 <script lang="ts">
   import { onMount, setContext, tick } from 'svelte';
+  import { cubicInOut } from 'svelte/easing';
+  import { fly } from 'svelte/transition';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
+  import Columns3 from '@lucide/svelte/icons/columns-3';
+  import MinimalMonths from './MinimalMonths.svelte';
   import Lightbulb from '@lucide/svelte/icons/lightbulb';
   import ListTodo from '@lucide/svelte/icons/list-todo';
   import WeekEventDetails from './WeekEventDetails.svelte';
   import Music2 from '@lucide/svelte/icons/music-2';
   import Plus from '@lucide/svelte/icons/plus';
   import Settings from '@lucide/svelte/icons/settings';
-  import { fetchTodos, type EventDto, type HolidayDto, type TagColorKey, type TodoItemDto } from '$lib/api';
+  import { eventColor, fetchTodos, type EventDto, type HolidayDto, type TagColorKey, type TodoItemDto } from '$lib/api';
   import { plannerTaskDate } from '$lib/taskSources';
   import TodoModal from './TodoModal.svelte';
   import { formatGermanDayLabel, sameDay, startOfDay } from '$lib/date';
@@ -17,9 +22,12 @@
   import SideSheet from './SideSheet.svelte';
   import MusoLauncher from './MusoLauncher.svelte';
   import { isDesktop } from '$lib/desktop';
+  import { headerBackdrops, type PhotoSample } from '$lib/backgroundPhoto';
 
   export let tone: 'light' | 'dark';
-  export let backdropOpacity: number | undefined = undefined;
+  export let photo: PhotoSample | null;
+  export let overlayLeft: number;
+  export let overlayRight: number;
   export let now: Date;
   export let selectedDate: Date;
   export let events: EventDto[];
@@ -28,15 +36,26 @@
   export let todoEnabled: boolean;
   export let musicEnabled: boolean;
   export let hueEnabled: boolean;
-  export let onSelect: (date:Date) => void;
+  export let calendarView: 'week' | 'months';
+  export let onSelect: (date:Date, view?: 'week' | 'months') => void;
   export let onCreate: () => void;
   export let onEdit: (event:EventDto) => void;
   export let onHue: () => void;
   export let onPlanner: () => void;
   setContext('minimalSheet', true);
 
+  let width = 0, height = 0, headerHeight = 0;
+  let header: HTMLElement;
+  $: headerShades = photo && width && height && headerHeight && header
+    ? headerBackdrops(photo, width, height, header.offsetTop + headerHeight, overlayLeft, overlayRight)
+    : null;
+
   let sheet: 'day'|'tasks'|'weather'|null = null;
   let band: HTMLElement;
+  let calendarWindow: HTMLElement;
+  let heightAnimation: Animation | undefined;
+  let motion: 'left' | 'right' | 'up' | 'down' | null = null;
+  const slideDuration = 340;
   let animation: Animation | null = null;
   let queued: Date | null = null;
   let tasks: TodoItemDto[] = [];
@@ -62,7 +81,7 @@
     const refresh=()=>void loadTasks(todoEnabled);
     window.addEventListener('todos-changed',refresh);
     const timer=setInterval(refresh,60_000);
-    return ()=>{mounted=false;media.removeEventListener('change', resize);animation?.cancel();++taskRequest;clearInterval(timer);window.removeEventListener('todos-changed',refresh);};
+    return ()=>{mounted=false;media.removeEventListener('change', resize);animation?.cancel();heightAnimation?.cancel();++taskRequest;clearInterval(timer);window.removeEventListener('todos-changed',refresh);};
   });
   const dateLabel = new Intl.DateTimeFormat('de-DE',{weekday:'long',day:'numeric',month:'long'});
   const clock = new Intl.DateTimeFormat('de-DE',{hour:'2-digit',minute:'2-digit'});
@@ -98,7 +117,7 @@
       if (day) node.scrollLeft = day.offsetLeft;
     }
     function settle() {
-      if (!compact || touching || !active) return;
+      if (!compact || touching || !active || node.closest('[inert]')) return;
       const columns = Array.from(node.querySelectorAll<HTMLElement>('article'));
       if (!columns.length) return;
       const left = node.scrollLeft;
@@ -148,13 +167,13 @@
     departing = week;
     onSelect(date);
     await tick();
-    if (!mounted) return;
+    if (!mounted || !departing || !band) return;
     const shifted = 'translateX(calc(-100% - var(--week-gap)))';
     animation = band.animate(
       forward ? [{transform:'none'}, {transform:shifted}] : [{transform:shifted}, {transform:'none'}],
       {duration:360, easing:'cubic-bezier(.35,0,.2,1)', fill:'both'}
     );
-    try { await animation.finished; } catch { /* The component was unmounted. */ }
+    try { await animation.finished; } catch { return; }
     if (!mounted) return;
     departing = null;
     animation.cancel();
@@ -163,6 +182,61 @@
     const next = queued;
     queued = null;
     if (next && !sameDay(next, selectedDate)) void navigate(next);
+  }
+  function slideCalendar(node: HTMLElement, side: number) {
+    if (!motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return {duration:0};
+    const horizontal = motion === 'left' || motion === 'right';
+    const sign = motion === 'left' || motion === 'up' ? 1 : -1;
+    return fly(node, {
+      x: horizontal ? (side * sign * 100) + '%' : 0,
+      y: horizontal ? 0 : side * sign * 48,
+      duration: slideDuration, easing: cubicInOut
+    });
+  }
+
+  async function changeView(date: Date, view: 'week' | 'months') {
+    const changingYear = view === 'months' && calendarView === 'months';
+    if (changingYear && date.getFullYear() === selectedDate.getFullYear()) {
+      onSelect(date);
+      return;
+    }
+    motion = changingYear ? (date > selectedDate ? 'left' : 'right') : (view === 'months' ? 'up' : 'down');
+    const fromHeight = calendarWindow.getBoundingClientRect().height;
+    const monthsScroll = changingYear ? calendarWindow.querySelector('.calendar-page:not([inert]) .months')?.scrollTop : 0;
+    heightAnimation?.cancel();
+    queued = null;
+    departing = null;
+    animation?.cancel();
+    animation = null;
+    onSelect(date, view);
+    await tick();
+    if (!mounted) return;
+    const page = calendarWindow.querySelector<HTMLElement>('.calendar-page:not([inert])');
+    if (!page) return;
+    if (monthsScroll) page.querySelector('.months')?.scrollTo({top:monthsScroll, behavior:'instant'});
+    const toHeight = page.offsetHeight;
+    if (Math.abs(toHeight - fromHeight) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      heightAnimation = calendarWindow.animate(
+        [{height:fromHeight + 'px'}, {height:toHeight + 'px'}],
+        {duration:slideDuration, easing:'cubic-bezier(.65,0,.35,1)'}
+      );
+    }
+  }
+
+  function step(direction: number) {
+    if (calendarView === 'months') {
+      const year = selectedDate.getFullYear() + direction;
+      const month = selectedDate.getMonth();
+      const lastDay = new Date(year, month + 1, 0).getDate();
+      void changeView(new Date(year, month, Math.min(selectedDate.getDate(), lastDay)), 'months');
+    } else {
+      void navigate(offset(queued ?? selectedDate, direction * 7));
+    }
+  }
+
+  async function openWeek(date: Date) {
+    await changeView(date, 'week');
+    band?.querySelector<HTMLButtonElement>('[data-date="' + toDateInputValue(date) + '"] .day-head')?.focus({preventScroll:true});
   }
   type WeekTouch = {
     id: number; x: number; y: number;
@@ -223,25 +297,35 @@
     if (distance < 52 || distance < 1.5 * Math.abs(finger.clientY - start.y)) return;
 
     if (event.cancelable) event.preventDefault();
-    void navigate(offset(queued ?? selectedDate, dx < 0 ? 7 : -7));
+    step(dx < 0 ? 1 : -1);
   }
   function time(e:EventDto,day:Date) { return e.allDay?'Ganztägig':Date.parse(e.startAt)<+day?'Fortlaufend':clock.format(new Date(e.startAt)); }
   function edit(e:EventDto) {sheet=null;onEdit(e);}
   function create() {sheet=null;onCreate();}
 </script>
-<main class="minimal-week" class:dark-ink={tone === 'dark'} style:--week-backdrop-opacity={backdropOpacity}
+<main class="minimal-week" class:dark-ink={tone === 'dark'} bind:clientWidth={width} bind:clientHeight={height}
+  style:--week-backdrop-opacity={photo?.textBackdropOpacity}
   on:touchstart|passive={startSwipe} on:touchmove|passive={trackSwipe}
   on:touchend|nonpassive={finishSwipe} on:touchcancel={() => touch = null}>
-  <header>
+  <header bind:this={header} bind:clientHeight={headerHeight}
+    style:--clock-shade={headerShades?.clock} style:--weather-shade={headerShades?.weather}>
     <div><div class="clock">{clock.format(now)}</div><div class="date">{dateLabel.format(now)}</div></div>
     <button class="weather" aria-label="Wetter" on:click={()=>sheet='weather'}><slot name="weather"/></button>
   </header>
-  <section aria-label="Wochenkalender">
+  <section aria-label={calendarView === 'months' ? 'Monatsübersicht' : 'Wochenkalender'}>
     <div class="toolbar">
-      <nav aria-label="Wochennavigation">
-        <button aria-label="Vorherige Woche" on:click={()=>navigate(offset(queued ?? selectedDate,-7))}><ChevronLeft size={18}/></button>
-        <button class="week-label" title="Zur aktuellen Woche" on:click={()=>navigate(startOfDay(now))}>{weekLabel}</button>
-        <button aria-label="Nächste Woche" on:click={()=>navigate(offset(queued ?? selectedDate,7))}><ChevronRight size={18}/></button>
+      <nav aria-label="Kalendernavigation">
+        <button aria-label="Monatsübersicht" aria-pressed={calendarView === 'months'}
+          title={calendarView === 'months' ? 'Wochenansicht anzeigen' : 'Monatsübersicht anzeigen'}
+          on:click={()=>changeView(selectedDate, calendarView === 'months' ? 'week' : 'months')}>
+          {#if calendarView === 'months'}<Columns3 size={18}/>{:else}<CalendarDays size={18}/>{/if}
+        </button>
+        <button aria-label={calendarView === 'months' ? 'Vorheriges Jahr' : 'Vorherige Woche'} on:click={()=>step(-1)}><ChevronLeft size={18}/></button>
+        <button class="week-label" title={calendarView === 'months' ? 'Zum aktuellen Jahr' : 'Zur aktuellen Woche'}
+          on:click={()=>calendarView === 'months' ? changeView(startOfDay(now), 'months') : navigate(startOfDay(now))}>
+          {calendarView === 'months' ? selectedDate.getFullYear() : weekLabel}
+        </button>
+        <button aria-label={calendarView === 'months' ? 'Nächstes Jahr' : 'Nächste Woche'} on:click={()=>step(1)}><ChevronRight size={18}/></button>
       </nav>
       <nav aria-label="Dashboard-Werkzeuge">
         <button aria-label="Wochenplaner" title="Wochenplaner" on:click={onPlanner}><CalendarClock size={18}/></button>
@@ -256,34 +340,44 @@
         <button class="add" aria-label="Neuer Termin" title="Neuer Termin" on:click={create}><Plus size={20}/><span>Neuer Termin</span></button>
       </nav>
     </div>
-    <div class="week-window">
-      <div class="week-band" bind:this={band}>
-        {#each pages as page (compact ? 'mobile' : page[0].date.getTime())}
-          <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}
-            on:wheel|nonpassive={scrollWeekWithWheel}>
-            {#each page as day (day.date.getTime())}
-              <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
-                <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>
-                  <span>{formatGermanDayLabel(day.date)}</span><b>{day.date.getDate()}</b>
-                </button>
-                <div class="entries hover-scroll">
-                  {#each day.holidays as h}<div class="holiday">{h.title}</div>{/each}
-                  {#each day.entries as e}
-                    {@const color=e.tag?.color ?? e.persons?.[0]?.color ?? e.person?.color}
-                    <button class="event" on:click={()=>edit(e)}>
-                      <small><i class={dotBg[color as TagColorKey] ?? ''} style:background-color={color?.startsWith('#')?color:undefined}></i>{time(e,day.date)}</small>
-                      <WeekEventDetails event={e}/>
-                    </button>
-                  {/each}
-                  {#each day.tasks as task}
-                    <button class="event" on:click={()=>editingTask=task}><small><ListTodo size={12}/>Aufgabe</small><span>{task.title}</span></button>
-                  {/each}
-                </div>
-              </article>
-            {/each}
-          </div>
-        {/each}
-      </div>
+    <div class="calendar-window" bind:this={calendarWindow}>
+      {#key calendarView === 'months' ? selectedDate.getFullYear() : 'week'}
+        <div class="calendar-page" in:slideCalendar={1} out:slideCalendar={-1}>
+          {#if calendarView === 'months'}
+            <MinimalMonths year={selectedDate.getFullYear()} {now} {events} {dotBg} onSelect={openWeek}/>
+          {:else}
+            <div class="week-window">
+              <div class="week-band" bind:this={band}>
+                {#each pages as page (compact ? 'mobile' : page[0].date.getTime())}
+                  <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}
+                    on:wheel|nonpassive={scrollWeekWithWheel}>
+                    {#each page as day (day.date.getTime())}
+                      <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
+                        <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>
+                          <span>{formatGermanDayLabel(day.date)}</span><b>{day.date.getDate()}</b>
+                        </button>
+                        <div class="entries hover-scroll">
+                          {#each day.holidays as h}<div class="holiday">{h.title}</div>{/each}
+                          {#each day.entries as e}
+                            {@const color=eventColor(e)}
+                            <button class="event" on:click={()=>edit(e)}>
+                              <small><i class={dotBg[color as TagColorKey] ?? 'unassigned'} style:background-color={color?.startsWith('#')?color:undefined}></i>{time(e,day.date)}</small>
+                              <WeekEventDetails event={e}/>
+                            </button>
+                          {/each}
+                          {#each day.tasks as task}
+                            <button class="event" on:click={()=>editingTask=task}><small><ListTodo size={12}/>Aufgabe</small><span>{task.title}</span></button>
+                          {/each}
+                        </div>
+                      </article>
+                    {/each}
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/key}
     </div>
   </section>
 </main>
@@ -311,7 +405,8 @@
     --week-ink: #fff;
     --week-muted: #e6eaed;
     --week-person: color-mix(in srgb, var(--dashbo-accent-light, #b3daca) 15%, var(--week-ink));
-    --week-scrim: rgb(8 13 18 / var(--week-backdrop-opacity, 70%));
+    --scrim-rgb: 8 13 18;
+    --scrim-opacity: var(--week-backdrop-opacity, 70%);
     --week-edge: 4vw;
     --week-top: 4vh;
     --week-bottom: 4vh;
@@ -322,7 +417,8 @@
   .dark-ink {
     --week-ink: #121b20;
     --week-muted: #293439;
-    --week-scrim: rgb(249 247 240 / var(--week-backdrop-opacity, 72%));
+    --scrim-rgb: 249 247 240;
+    --scrim-opacity: var(--week-backdrop-opacity, 72%);
   }
   /* The solid part follows the actual text area, including a wrapped mobile toolbar. */
   header,section {position:relative;isolation:isolate;}
@@ -330,8 +426,13 @@
     content:"";position:absolute;z-index:-1;pointer-events:none;
     inset-inline:calc(-1 * var(--week-edge));
   }
-  header::before {top:calc(-1 * var(--week-top));bottom:-7vh;background:linear-gradient(to top,transparent,var(--week-scrim) 7vh);}
-  section::before {top:-8vh;bottom:calc(-1 * var(--week-bottom));background:linear-gradient(to bottom,transparent,var(--week-scrim) 8vh);}
+  header::before {
+    top:calc(-1 * var(--week-top));bottom:-7vh;
+    background:linear-gradient(to right,rgb(var(--scrim-rgb) / var(--clock-shade,var(--scrim-opacity))) 42%,
+      rgb(var(--scrim-rgb) / var(--weather-shade,var(--scrim-opacity))) 70%);
+    mask-image:linear-gradient(to top,transparent,#000 7vh);
+  }
+  section::before {top:-8vh;bottom:calc(-1 * var(--week-bottom));background:linear-gradient(to bottom,transparent,rgb(var(--scrim-rgb) / var(--scrim-opacity)) 8vh);}
   header,.toolbar,nav,.day-head,.day-entry,.new-event {display:flex;align-items:center;}
   header,.toolbar,.day-entry {justify-content:space-between;}
   header {align-items:flex-start;}
@@ -345,6 +446,8 @@
   nav :is(button,a):hover,nav .add {background:color-mix(in srgb,currentColor 10%,transparent);color:var(--week-ink);}
   .add span {display:none;}
   .week-label,.day-head span {font-size:13px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;}
+  .calendar-window {position:relative;overflow:clip;}
+  .calendar-page:global([inert]) {position:absolute;inset:0 0 auto;pointer-events:none;}
   .week-window {overflow:hidden;--week-gap:2vw;}
   .week-band {display:grid;grid-auto-flow:column;grid-auto-columns:100%;column-gap:var(--week-gap);}
   .days {min-width:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--week-gap);height:34vh;position:relative;}
@@ -364,8 +467,8 @@
   @media (hover:hover) {.event:hover {background:color-mix(in srgb,currentColor 6%,transparent);}}
   small {font-size:12px;display:flex;align-items:center;gap:6px;}
   i {width:5px;height:5px;flex:none;border-radius:50%;}
-  i:empty:not([class]),i[class=""] {background-color:#ccc;}
-  .holiday {color:var(--week-muted);font-size:14px;}
+  i.unassigned {background-color:#ccc;}
+  .holiday {color:var(--week-muted);font-size:14px;text-align:right;}
   .day-entry {width:100%;padding:12px 0;border-bottom:1px solid #ffffff24;text-align:left;gap:12px;}
   .new-event {gap:8px;margin:20px 0 0 auto;}
   @media(max-width:900px){

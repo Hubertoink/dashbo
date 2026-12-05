@@ -63,6 +63,8 @@ export async function openFixture() {
         return {audio:tts,mime:'audio/wav'};
       }
       if (path === '/outlook/dashbohub') return {linked:true,calendarId:1};
+      if (path === '/outlook/connections') return [];
+      if (path === '/desktop/tasks') return {project:null,drafts:[],canManage:false,profileId:4};
       if (path === '/settings') return {images:[],backgroundRotateImages:[],todoEnabled:false,newsEnabled:false,holidaysEnabled:false};
       if (path.includes('/todos')) return {items:[],listNames:[]};
       if (path.includes('/scribbles')) return {scribbles:[]};

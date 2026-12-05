@@ -17,7 +17,7 @@
 
 <script lang="ts">
   import { daysForMonthGrid, sameDay } from '$lib/date';
-  import type { EventDto, HolidayDto, TagColorKey } from '$lib/api';
+  import { eventColor, type EventDto, type HolidayDto, type TagColorKey } from '$lib/api';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
 
@@ -122,10 +122,6 @@
     const s = new Date(e.startAt);
     const end = new Date(e.endAt);
     return yyyymmddLocal(s) !== yyyymmddLocal(end);
-  }
-
-  function eventColor(event: EventDto) {
-    return event.tag?.color ?? event.persons?.[0]?.color ?? event.person?.color;
   }
 
   $: eventsByDay = new Map(days.map(d => {

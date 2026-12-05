@@ -5,6 +5,7 @@
   import { settingsDraft } from '$lib/settingsDraft';
   import { readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
   import WakeWordSettings from './WakeWordSettings.svelte';
+  import MicrophoneSettings from './MicrophoneSettings.svelte';
 
   export let profileId: string;
 
@@ -94,6 +95,7 @@
       </span>
     </div>
     <p class="text-xs leading-relaxed text-white/65">Tippe auf das Mikrofon, um einen Sprachauftrag aufzunehmen. Nach einer gesprochenen Rückfrage öffnet sich das Mikrofon für deine Antwort. Mit „Schließen“ beendest du den Dialog. OpenAI verarbeitet deine Aufnahme, den Sprachauftrag, den Antworttext und zur Zuordnung die Namen der Kalenderpersonen und Kategorien. Die Antwort hörst du mit einer KI-generierten Stimme von OpenAI.</p>
+    <MicrophoneSettings />
     <label class="auto-send">
       <span>
         <span id="voice-auto-send-label" class="block text-sm font-medium">Nach Sprechpause automatisch senden</span>

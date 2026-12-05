@@ -53,6 +53,7 @@
   export let data: PageData;
   let now = new Date();
   let selectedDate = new Date();
+  let calendarView: 'week' | 'months' = 'week';
   let events: EventDto[] = [];
   $: backgroundUrl = data.settings ? pickPlannerBackground(data.settings, data.fallback) : data.fallback;
   let displayedPhoto = '';
@@ -361,10 +362,12 @@
 
   function openPlanner() {
     plannerOpen = true;
+    if (calendarView === 'months') void loadEvents();
   }
 
   function closePlanner() {
     plannerOpen = false;
+    if (calendarView === 'months') void loadEvents();
   }
 
   let readOnlyEvent: EventDto | null = null;
@@ -657,7 +660,10 @@
     const loadHolidays = holidaysEnabled && opts?.includeHolidays !== false;
     const holidayId = loadHolidays || !holidaysEnabled ? ++holidayRequest : holidayRequest;
     if (!holidaysEnabled) holidays = [];
-    const eventLoad = fetchEvents(start,end).then(result => {
+    const showYear = calendarView === 'months' && !plannerOpen && !upcomingMode;
+    const year = selectedDate.getFullYear();
+    const eventLoad = fetchEvents(showYear ? new Date(year, 0, 1) : start,
+      showYear ? endOfDay(new Date(year, 11, 31)) : end).then(result => {
       if (id === eventRequest) events = result;
     }).catch(error => {
       console.error(error);
@@ -672,8 +678,9 @@
     await Promise.all([eventLoad,holidayLoad]);
   }
 
-  function onSelect(date: Date) {
+  function onSelect(date: Date, view = calendarView) {
     selectedDate = date;
+    calendarView = view;
     if (!upcomingMode) void loadEvents();
   }
 
@@ -830,9 +837,9 @@
 
   {#if !upcomingMode && !standbyMode}
     <div class="relative z-10 h-full">
-      <MinimalWeek {tone} backdropOpacity={backgroundLivingFieldEnabled ? undefined : photoSample?.textBackdropOpacity}
+      <MinimalWeek {tone} photo={backgroundLivingFieldEnabled ? null : photoSample} {overlayLeft} {overlayRight}
         {now} {selectedDate} {events} {holidays} {dotBg} {todoEnabled} {hueEnabled}
-        musicEnabled={musicWidgetEnabled} {onSelect}
+        musicEnabled={musicWidgetEnabled} {onSelect} {calendarView}
         onCreate={openAddEventModal} onEdit={openEditEventModal} onHue={openHueModal} onPlanner={openPlanner}>
         <WeatherWidget slot="weather" minimal bannerStyle={weatherBannerStyle}/>
         <ForecastWidget showBanners slot="forecast" bannerStyle={weatherBannerStyle}/>

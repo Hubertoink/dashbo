@@ -32,7 +32,7 @@
   $: activeMotif = animatedBackgrounds.find(motif => motif.poster === activeImage);
   $: if (mounted) startPhotos(showPhoto, imageUrl, rotation);
   $: if (windows) {
-    const color = showPhoto ? (photo && topEdgeColor(photo, width, height, motifFocus(activeMotif))) : parseInt(appearance.base.slice(1), 16);
+    const color = showPhoto ? (photo && topEdgeColor(photo, width, height)) : parseInt(appearance.base.slice(1), 16);
     captionColor.set(color === null ? neutralCaption : tintCaption(color, captionTint));
   }
   onMount(() => {
@@ -49,7 +49,7 @@
     activeImage = url;
     onPhotoChanged?.(url);
     if (!windows && !onPhotoChanged) return;
-    const sampled = await samplePhoto(url);
+    const sampled = await samplePhoto(url, motifFocus(animatedBackgrounds.find(motif => motif.poster === url)));
     if (!mounted || !showPhoto || activeImage !== url) return;
     photo = sampled;
     onPhotoChanged?.(url, sampled);

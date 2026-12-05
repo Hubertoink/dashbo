@@ -13,6 +13,7 @@
   import { crateSummary, listedCrateQuery, planMusic, exactChoice, type ListedCrates, type OfferedMusic, type PlayedMusic } from '$lib/voiceMusic';
   import { fieldVoiceLevel, updateFieldVoiceLevel } from '$lib/livingField/audio';
   import { readVoiceAutoSend, readWakeWordEnabled, wakeWordPreferenceEvent } from '$lib/voicePreferences';
+  import { openVoiceMicrophone } from '$lib/voiceMicrophone';
   import { getWakeWordStatus, listenForWakeWord, recordPcmCommand, type VoicePcmCapture } from '$lib/wakeWord';
   import { monitorSpeech } from '$lib/voiceActivity';
   import type { ToastVariant } from '$lib/stores/toast';
@@ -682,13 +683,12 @@
         notify('Hinterlege unter Einstellungen → Sprachsteuerung deinen OpenAI-API-Schlüssel.', 'info');
         return;
       }
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Diese App kann nicht auf das Mikrofon zugreifen.');
       const drain = speakerQuietAt - performance.now();
       if (drain > 0) {
         await new Promise<void>(resolve => setTimeout(resolve, drain));
         if (current !== revision) return;
       }
-      const audio = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      const audio = await openVoiceMicrophone();
       if (current !== revision || !sameConversation()) {
         audio.getTracks().forEach(track => track.stop());
         if (current === revision) cancel();
@@ -735,12 +735,7 @@
       if (current !== revision) return;
       releaseInput(); phase = 'ready';
       void audioContext?.suspend().catch(() => {});
-      const inputErrors: Record<string,string> = {
-        NotAllowedError:'Der Mikrofonzugriff wurde nicht erlaubt.',
-        NotFoundError:'Es wurde kein Mikrofon gefunden.',
-        NotReadableError:'Das Mikrofon konnte nicht geöffnet werden. Prüfe das Eingabegerät in den Sound-Einstellungen.'
-      };
-      const message = e instanceof Error ? inputErrors[e.name] ?? e.message : String(e);
+      const message = e instanceof Error ? e.message : String(e);
       if (awaitingReply) replyHint = message;
       else notify(message, 'error');
     }
