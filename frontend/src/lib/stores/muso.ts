@@ -94,6 +94,34 @@ export const selectOutput = (id: number | null) => enqueue(async () => {
   return command<number>('volume');
 });
 
+export type HeosGroup = { gid: number; name: string; players: { pid: number; role: string }[] };
+export type RoomSnapshot = {
+  players: { pid: number; name: string; model: string }[];
+  groups: HeosGroup[];
+  output: number | null;
+  presets: { preset_id: string; name: string; state: string; devices: { name: string }[] }[];
+  presetError: string | null;
+};
+type RoomAction = { kind: 'refresh'; address?: string } | { kind: 'group'; members: number[]; previous: number[] }
+  | { kind: 'preset'; id: string };
+
+export function manageRooms(audio: RoomAction) {
+  return enqueue(async () => {
+    const snapshot = await invoke<RoomSnapshot>('muso_command', { action: 'audioRooms', audio });
+    await reflect(await command<Playback>('status'));
+    return snapshot;
+  });
+}
+
+export function outputVolume(id: number | null, level?: number) {
+  return enqueue(async () => {
+    const state = await command<Playback>('status');
+    await reflect(state);
+    if (state.output !== id) throw new Error('Die Audioausgabe hat sich geändert.');
+    return level === undefined ? command<number>('volume') : command<number>('setVolume', level);
+  });
+}
+
 export type MusicQuery = {
   artist?: string | null;
   album?: string | null;

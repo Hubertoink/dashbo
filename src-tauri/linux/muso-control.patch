@@ -1,5 +1,5 @@
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 38651c25b158c3be35cb03e14e3e7e19330342a4..47fdd916d2af3475f825e400231942565f6c0306 100644
+index 38651c25b158c3be35cb03e14e3e7e19330342a4..ec5591d57376ca74f7e5617ca002dbfd3b8a9594 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
 @@ -2752,11 +2752,12 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
@@ -7,7 +7,7 @@ index 38651c25b158c3be35cb03e14e3e7e19330342a4..47fdd916d2af3475f825e40023194256
  [[package]]
  name = "muso"
 -version = "0.1.54"
-+version = "0.1.63"
++version = "0.1.64"
  dependencies = [
   "audio2mp3-core",
   "axum",
@@ -17,32 +17,32 @@ index 38651c25b158c3be35cb03e14e3e7e19330342a4..47fdd916d2af3475f825e40023194256
   "gtk",
   "httpdate",
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index 8a68480252060833df47672bf5ddd6b0b6a63845..7bd8a8d29a352e6b57054bb420c28d0d0b85df11 100644
+index 8a68480252060833df47672bf5ddd6b0b6a63845..94d6fd6ba04e4555b2ced271817c8a7e5242dec8 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
 @@ -1,6 +1,6 @@
  [package]
  name = "muso"
 -version = "0.1.54"
-+version = "0.1.63"
++version = "0.1.64"
  description = "Muso – a minimalist digital record crate"
  edition = "2021"
  license = "MIT"
 @@ -10,6 +10,7 @@ authors = ["Hubertoink"]
  tauri-build = { version = "2", features = [] }
-
+ 
  [dependencies]
 +dirs = "7"
  tauri = { version = "2", features = [] }
  tauri-plugin-dialog = "2"
  serde = { version = "1", features = ["derive"] }
 @@ -50,7 +51,7 @@ strip = true
-
+ 
  [target."cfg(windows)".dependencies]
  tauri-plugin-opener = "2"
 -windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-
+ 
  [target.'cfg(target_os = "linux")'.dependencies]
  gtk = "0.18"
 diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
@@ -112,10 +112,10 @@ index 9cd38f186c8a4ea8c8bbb0f4234723d74ca930ec..09a00d2c6b885dc240de995c4429208f
                          }
 diff --git a/src-tauri/src/desktop_control.rs b/src-tauri/src/desktop_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910bb1d0a1d3
+index 0000000000000000000000000000000000000000..78bb4a412849f4fe37ae075417e9552c8888e055
 --- /dev/null
 +++ b/src-tauri/src/desktop_control.rs
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,219 @@
 +//! One local request per connection. Only the main window owns the album queue.
 +use serde::{Deserialize, Serialize};
 +use serde_json::{json, Value};
@@ -140,7 +140,7 @@ index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910b
 +
 +#[derive(Clone, Deserialize, Serialize)]
 +#[serde(rename_all = "camelCase")]
-+enum Action { Status, Open, Play, Pause, Previous, Next, Volume, SetVolume, Cover, Outputs, SelectOutput, PlayArtist, PlayMusic, FindMusic,
++enum Action { Status, Open, Play, Pause, Previous, Next, Volume, SetVolume, Cover, AudioRooms, Outputs, SelectOutput, PlayArtist, PlayMusic, FindMusic,
 +    FindCollectionMusic, PlayCollectionMusic, FindOtherMusic, PlayOtherMusic, PlayMusicById, ListCrates }
 +
 +#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -194,6 +194,7 @@ index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910b
 +    action: Action,
 +    value: Option<i64>,
 +    query: Option<MusicQuery>,
++    audio: Option<Value>,
 +}
 +
 +#[tauri::command]
@@ -237,7 +238,7 @@ index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910b
 +    let deadline = if matches!(request.action, Action::PlayArtist | Action::PlayMusic | Action::FindMusic | Action::PlayCollectionMusic | Action::FindCollectionMusic | Action::PlayOtherMusic | Action::FindOtherMusic | Action::PlayMusicById) {
 +        if !request.query.as_ref().is_some_and(|q| q.valid(&request.action)) { return Err("Ungültige Muso-Suchanfrage.".into()); }
 +        Duration::from_secs(55)
-+    } else { REPLY_TIMEOUT };
++    } else if matches!(request.action, Action::AudioRooms) { Duration::from_secs(55) } else { REPLY_TIMEOUT };
 +    if matches!(request.action, Action::Open) {
 +        app.state::<Pending>().return_channel.lock().await.take();
 +        let window = app.get_webview_window("main").ok_or("Muso window is unavailable")?;
@@ -254,7 +255,7 @@ index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910b
 +    let (sender, receiver) = oneshot::channel();
 +    let state = app.state::<Pending>();
 +    *state.reply.lock().unwrap() = Some((id.clone(), sender));
-+    let message = json!({"id": id, "action": request.action, "value": request.value, "query": request.query});
++    let message = json!({"id": id, "action": request.action, "value": request.value, "query": request.query, "audio": request.audio});
 +    let result = match app.emit_to("main", "desktop-control", message) {
 +        Err(e) => Err(e.to_string()),
 +        Ok(_) => match timeout(deadline, receiver).await {
@@ -335,18 +336,29 @@ index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910b
 +    }
 +}
 diff --git a/src-tauri/src/heos.rs b/src-tauri/src/heos.rs
-index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e38180db1d12 100644
+index 197d347539024d393d34fbba1a806660ebc5196b..359e34cac545663268ba826299552b8c1cece6de 100644
 --- a/src-tauri/src/heos.rs
 +++ b/src-tauri/src/heos.rs
-@@ -21,6 +21,7 @@ pub(crate) struct Heos(Mutex<Controller>, AtomicBool);
+@@ -6,7 +6,7 @@ mod tests;
+ use protocol::{Client, Group, Room};
+ use serde::Serialize;
+ use std::{
+-    collections::HashSet,
++    collections::{BTreeMap, BTreeSet, HashSet},
+     net::{Ipv4Addr, SocketAddr},
+     sync::atomic::{AtomicBool, Ordering},
+     time::Duration,
+@@ -20,7 +20,9 @@ pub(crate) struct Heos(Mutex<Controller>, AtomicBool);
+ #[derive(Default)]
  struct Controller {
      host: Option<Ipv4Addr>,
++    preset_hosts: BTreeMap<uuid::Uuid, (Ipv4Addr, Vec<i64>)>,
      session: Option<stream::Session>,
 +    stop_on_disconnect: bool,
  }
  #[derive(Serialize)]
  pub(crate) struct Rooms {
-@@ -29,7 +30,25 @@ pub(crate) struct Rooms {
+@@ -29,7 +31,25 @@ pub(crate) struct Rooms {
      groups: Vec<Group>,
      output: Option<i64>,
  }
@@ -372,7 +384,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
      fn rooms(&self, players: Vec<Room>, groups: Vec<Group>) -> Rooms {
          Rooms {
              host: self.host,
-@@ -109,8 +128,7 @@ async fn route(
+@@ -109,8 +129,7 @@ async fn route(
              };
              if missed >= 5 {
                  let error = s.connection_error("The speaker stopped reading the audio stream.");
@@ -382,7 +394,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
                  break;
              }
          }
-@@ -168,6 +186,35 @@ async fn set_transport(
+@@ -168,6 +187,35 @@ async fn set_transport(
  }
  
  impl Heos {
@@ -418,7 +430,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
      pub fn ended(&self) {
          self.1.store(false, Ordering::Release);
      }
-@@ -191,8 +238,7 @@ impl Heos {
+@@ -191,8 +239,7 @@ impl Heos {
          .await;
          if let Err(error) = result {
              if play {
@@ -428,7 +440,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
              } else {
                  let _ = app.emit("heos-control-error", error);
              }
-@@ -208,6 +254,7 @@ pub(crate) async fn heos_output(
+@@ -208,6 +255,7 @@ pub(crate) async fn heos_output(
  ) -> Result<(), String> {
      let mut ctl = state.0.lock().await;
      let Some(pid) = pid else {
@@ -436,7 +448,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
          ctl.session = None;
          return Ok(());
      };
-@@ -227,7 +274,9 @@ pub(crate) async fn heos_output(
+@@ -227,7 +275,9 @@ pub(crate) async fn heos_output(
      {
          return Ok(());
      }
@@ -447,8 +459,114 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
  }
  
  fn membership(groups: &[Group], leader: i64) -> Vec<i64> {
+@@ -369,6 +419,82 @@ pub(crate) async fn heos_group(
+     Ok(ctl.rooms(rooms, groups))
+ }
+ 
++#[tauri::command]
++pub(crate) async fn heos_group_presets(state: State<'_, Heos>) -> Result<Vec<serde_json::Value>, String> {
++    let mut ctl = state.0.lock().await;
++    ctl.preset_hosts.clear();
++    let (players, _) = ctl.client().await?.rooms().await?;
++    // Presets are served by individual players. Older receivers in the same system
++    // can report "requested data not available" even when other rooms have presets.
++    let hosts: BTreeSet<_> = players.iter().filter_map(|p| p.ip).chain(ctl.host).collect();
++    let mut reads = tokio::task::JoinSet::new();
++    for host in hosts {
++        reads.spawn(async move {
++            let rows = connect(host).await?.command("group/get_group_presets?include_all=on").await?;
++            Ok::<_, String>((host, rows))
++        });
++    }
++    let mut listed = false;
++    let mut presets = BTreeMap::new();
++    while let Some(result) = reads.join_next().await {
++        let Ok(Ok((host, serde_json::Value::Array(rows)))) = result else { continue };
++        listed = true;
++        for row in rows {
++            let Some(id) = row["preset_id"].as_str().and_then(|v| v.parse::<uuid::Uuid>().ok()) else { continue };
++            let Some(devices) = row["devices"].as_array() else { continue };
++            let priority = match row["state"].as_str() {
++                Some("Active") => 0, Some("Inactive") => 1, Some("Disabled") => 2, _ => continue,
++            };
++            let rank = (priority, host);
++            if presets.get(&id).is_some_and(|(existing, _)| *existing <= rank) { continue; }
++            let members = devices.iter().filter_map(|d| d["pid"].as_i64().or_else(|| d["pid"].as_str()?.parse().ok())).collect();
++            ctl.preset_hosts.insert(id, (host, members));
++            presets.insert(id, (rank, row));
++        }
++    }
++    if !listed { return Err("Raumpresets sind auf diesem HEOS-System derzeit nicht verfügbar.".into()); }
++    Ok(presets.into_values().map(|(_, row)| row).collect())
++}
++
++#[tauri::command]
++pub(crate) async fn heos_apply_preset(
++    app: AppHandle,
++    state: State<'_, Heos>,
++    preset: uuid::Uuid,
++) -> Result<Rooms, String> {
++    let mut ctl = state.0.lock().await;
++    let (host, mut expected) = ctl.preset_hosts.get(&preset).cloned().ok_or("Bitte die Raumpresets aktualisieren.")?;
++    expected.sort_unstable();
++    let mut client = connect(host).await?;
++    let reply = client.reply(&format!("group/apply_group_preset?preset_id={preset}")).await?;
++    let message = reply["heos"]["message"].as_str().unwrap_or_default();
++    let field = |key| message.split('&').filter_map(|s| s.split_once('='))
++        .find(|(k, _)| *k == key).and_then(|(_, v)| v.parse::<i64>().ok());
++    let gid = field("gid");
++    let leader = field("leader");
++    // HEOS chooses the leader. Wait for its topology before routing the current record.
++    for _ in 0..40 {
++        let (players, groups) = client.rooms().await?;
++        let target = groups.iter().find(|g| {
++            gid.is_none_or(|id| g.gid == id) && leader.is_none_or(|pid| g.leader() == pid)
++                && membership(&groups, g.leader()) == expected
++        }).map(Group::leader).or_else(|| match expected.as_slice() {
++            [pid] if players.iter().any(|r| r.pid == *pid)
++                && !groups.iter().any(|g| g.players.iter().any(|p| p.pid == *pid)) => Some(*pid),
++            _ => None,
++        });
++        if let Some(pid) = target {
++            if ctl.session.as_ref().is_none_or(|s| s.pid != pid) {
++                route(&app, &mut ctl, &mut client, pid).await?;
++                ctl.stop_on_disconnect = false;
++            }
++            return Ok(ctl.rooms(players, groups));
++        }
++        tokio::time::sleep(Duration::from_millis(500)).await;
++    }
++    Err("HEOS hat den Gruppenwechsel noch nicht bestätigt. Bitte die Räume aktualisieren.".into())
++}
++
+ async fn configure_group(
+     client: &mut Client,
+     members: &[i64],
+diff --git a/src-tauri/src/heos/protocol.rs b/src-tauri/src/heos/protocol.rs
+index 0b8e8be3563de23611d65b2a653c6909f825576c..488b3a9b65fb0d26b17c540eb2735b22ddbbcf20 100644
+--- a/src-tauri/src/heos/protocol.rs
++++ b/src-tauri/src/heos/protocol.rs
+@@ -117,6 +117,8 @@ pub(super) struct Room {
+     pub name: String,
+     #[serde(default)]
+     pub model: String,
++    #[serde(default, skip_serializing)]
++    pub ip: Option<Ipv4Addr>,
+ }
+ #[derive(Serialize, Deserialize)]
+ pub(super) struct Member {
+@@ -182,7 +184,8 @@ impl Client {
+                 // Older firmware can label group replies with the player prefix.
+                 if echoed != name
+                     && !(name.starts_with("group/")
+-                        && echoed.strip_prefix("player/") == name.strip_prefix("group/"))
++                        && (echoed.strip_prefix("player/") == name.strip_prefix("group/")
++                            || echoed.strip_prefix("group_presets/") == name.strip_prefix("group/")))
+                 {
+                     continue;
+                 }
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
-index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f67cd94ef8 100644
+index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..ad1b23258aed4092051195ac2925985b5296f05b 100644
 --- a/src-tauri/src/main.rs
 +++ b/src-tauri/src/main.rs
 @@ -5,6 +5,8 @@ mod archive;
@@ -462,22 +580,25 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f6
  mod db;
 @@ -292,14 +294,28 @@ async fn transfer_library_art(app: AppHandle, importing: bool) -> R<Option<archi
  }
-
+ 
  #[tauri::command]
 -fn get_tracks(state: State<'_, AppState>, album_id: String) -> R<Vec<db::Track>> {
 -    db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)
+-}
+-
+-#[tauri::command]
+-async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>) -> R<()> {
+-    state.player.send(audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
+-        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false) });
 +async fn get_tracks(state: State<'_, AppState>, album_id: String, playable_start: Option<bool>) -> R<Vec<db::Track>> {
 +    let tracks = db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)?;
 +    if playable_start != Some(true) { return Ok(tracks); }
 +    tauri::async_runtime::spawn_blocking(move || {
 +        tracks.into_iter().skip_while(|track| audio::check_track(&track.path).is_err()).collect()
 +    }).await.map_err(err)
- }
-
- #[tauri::command]
--async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>) -> R<()> {
--    state.player.send(audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
--        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false) });
++}
++
++#[tauri::command]
 +async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>, requested_output: Option<heos::RequestedOutput>) -> R<()> {
 +    let (confirmed, receipt) = if requested_output.is_some() {
 +        let file = path.clone();
@@ -496,7 +617,7 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f6
  }
 @@ -589,6 +605,21 @@ async fn set_presenter(app: AppHandle, display: Option<(i32, i32)>) -> R<()> {
  }
-
+ 
  fn main() {
 +    let mut context = tauri::generate_context!();
 +    let background = std::env::var_os("DASHBO_MUSO_BACKGROUND").as_deref() == Some(std::ffi::OsStr::new("1"));
@@ -524,7 +645,7 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f6
              let db_path = data_dir.join("muso.db");
              let mut conn = db::open(&db_path)?;
              if let Err(e) = paintings::rename_legacy(&mut conn, &data_dir) {
-@@ -642,6 +674,7 @@ fn main() {
+@@ -642,9 +674,12 @@ fn main() {
              }
          })
          .invoke_handler(tauri::generate_handler![
@@ -532,7 +653,12 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f6
              heos::heos_rooms,
              heos::heos_output,
              heos::heos_group,
-@@ -697,6 +730,6 @@ fn main() {
++            heos::heos_group_presets,
++            heos::heos_apply_preset,
+             heos::heos_levels,
+             heos::heos_set_level,
+             local_volume,
+@@ -697,6 +732,6 @@ fn main() {
              open_image_folder,
              generate_atmospheres
          ])
@@ -606,7 +732,7 @@ index 0000000000000000000000000000000000000000..fa7cf01c54972f661fbefc09184e53d1
 +    }).await?
 +}
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index 094ec125825212517581935a0e80ff523f25b198..7e5dfb2fbdd9d559a459f4bd31fc03053110e15a 100644
+index 094ec125825212517581935a0e80ff523f25b198..0c1a99b77f466794f3c8b939cc719b942352b276 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,7 +1,7 @@
@@ -614,12 +740,12 @@ index 094ec125825212517581935a0e80ff523f25b198..7e5dfb2fbdd9d559a459f4bd31fc0305
    "$schema": "https://schema.tauri.app/config/2",
    "productName": "Muso",
 -  "version": "0.1.54",
-+  "version": "0.1.63",
++  "version": "0.1.64",
    "identifier": "app.muso.player",
    "build": {
      "frontendDist": "../ui"
 diff --git a/ui/heos.js b/ui/heos.js
-index 015360687d585c6afb83db59a91bf99df2e02a46..4989ac3d63a380711a41a17e180c1aa6e8ba5322 100644
+index 015360687d585c6afb83db59a91bf99df2e02a46..bc016cd4c86078c533410604fe2489735f6ba286 100644
 --- a/ui/heos.js
 +++ b/ui/heos.js
 @@ -39,11 +39,19 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
@@ -658,7 +784,7 @@ index 015360687d585c6afb83db59a91bf99df2e02a46..4989ac3d63a380711a41a17e180c1aa6
    }
    function outputRow(pid, name, detail, active, group) {
      const row = document.createElement('div');
-@@ -254,7 +258,28 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
+@@ -254,7 +258,55 @@ function createHeosOutput(invoke, listen, toast, outputChanged) {
    function checkForSpeakers() {
      if (!busy && performance.now() - lastDiscovery >= 60000) refresh();
    }
@@ -681,7 +807,34 @@ index 015360687d585c6afb83db59a91bf99df2e02a46..4989ac3d63a380711a41a17e180c1aa6
 +      return outputChoices();
 +    } finally { busy = false; }
 +  }
-+  return {openVolume, readLevels, writeLevel, checkForSpeakers, remoteOutput,
++  async function audioRooms(request) {
++    if (busy) throw new Error('Die Audioausgabe wird gerade geändert.');
++    busy = true;
++    try {
++      switch (request?.kind) {
++        case 'refresh':
++          await readRooms(request.address || null);
++          if (request.address && rooms.players.length) localStorage.setItem('muso.heosAddress', rooms.host);
++          break;
++        case 'group':
++          rooms = await invoke('heos_group', {members:request.members, previous:request.previous});
++          render();
++          break;
++        case 'preset':
++          rooms = await invoke('heos_apply_preset', {preset:request.id});
++          render();
++          break;
++        default: throw new Error('Unbekannte Raumaktion.');
++      }
++      let presets = [], presetError = null;
++      if (rooms.players.length) {
++        try { presets = await invoke('heos_group_presets'); }
++        catch (error) { presetError = String(error); }
++      }
++      return {players:rooms.players, groups:rooms.groups, output:rooms.output, presets, presetError};
++    } finally { busy = false; }
++  }
++  return {openVolume, readLevels, writeLevel, checkForSpeakers, remoteOutput, audioRooms,
 +    confirmOutput(pid) { rooms.output = pid; render(); },
 +    get outputName() { return outputChoices().find(choice => choice.id === rooms.output)?.name || null; },
 +    get output() { return rooms.output; }, open({fromPlayer = false} = {}) {
@@ -701,7 +854,7 @@ index f5fe205924d53046e86dc03c31e0f952e8acd446..835409f5caca6b4503f22ae1c7742b9b
    <section id="onboard" class="screen hidden">
      <div class="onboard-inner">
 diff --git a/ui/main.js b/ui/main.js
-index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc4935ee50 100644
+index ca25875553d4536ce69f6a6eb4f95d57feaa4373..d96de2cc6cdecd86ab0c50fcbf6cf437e92ea59f 100644
 --- a/ui/main.js
 +++ b/ui/main.js
 @@ -842,12 +842,8 @@ async function loadAlbums() {
@@ -751,7 +904,7 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc
 @@ -1063,42 +1069,9 @@ window.__TAURI__.app.getVersion()
    .then(version => { $('menuVersion').textContent = `Muso v${version}`; })
    .catch(error => console.warn('Could not read Muso version', error));
-
+ 
 -let availableUpdate;
 -$('menuVersion').addEventListener('click', async () => {
 -  const button = $('menuVersion');
@@ -792,21 +945,21 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc
 +$('menuVersion').addEventListener('click', () => {
 +  $('updateStatus').textContent = 'Muso is updated with Dashbohub.';
  });
-
+ 
  function openMenu() {
 @@ -3034,7 +3007,7 @@ listen('atmos-progress', ({ payload }) => {
  /* ---------------- keyboard ---------------- */
-
+ 
  window.addEventListener('keydown', (e) => {
 -  if (['clearSearch', 'exitFullscreen', 'paintingCredit'].includes(e.target.id) && (e.key === 'Enter' || e.key === ' ')) return;
 +  if (['clearSearch', 'exitFullscreen', 'paintingCredit', 'returnToDashbo'].includes(e.target.id) && (e.key === 'Enter' || e.key === ' ')) return;
    const modalOpen = [...document.querySelectorAll('.modal')].some((m) => !m.classList.contains('hidden'));
    if (document.querySelector('.library-dialog[open]')) return;
    if (e.key === 'F11') {
-@@ -3102,4 +3075,323 @@ window.addEventListener('keydown', (e) => {
+@@ -3102,4 +3075,324 @@ window.addEventListener('keydown', (e) => {
  window.addEventListener('resize', layout);
  window.addEventListener('contextmenu', (e) => e.preventDefault());
-
+ 
 +function desktopSleeves() {
 +  const album = state.playing?.album || focused();
 +  const index = album ? state.albums.findIndex(entry => entry.id === album.id || entry.members?.includes(album.id)) : -1;
@@ -1057,10 +1210,11 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc
 +  Object.assign(state.playing, {paused:true, ended:true, inGroove:false});
 +  updatePlayUi();
 +});
-+async function desktopControl(action, value, query) {
++async function desktopControl(action, value, query, audio) {
 +  const p = state.playing;
 +  switch (action) {
 +    case 'status': break;
++    case 'audioRooms': return heosOutput.audioRooms(audio);
 +    case 'listCrates':
 +      if (query != null) throw new Error('Beim Auflisten der Crates ist keine Suchanfrage erlaubt.');
 +      return (await desktopCrates()).map(list => list.name);
@@ -1118,9 +1272,9 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc
 +});
 +const returnListener = listen('dashbo-return-available', () => { returnButton.hidden = false; });
 +
-+const controlListener = listen('desktop-control', async ({payload:{id, action, value, query}}) => {
++const controlListener = listen('desktop-control', async ({payload:{id, action, value, query, audio}}) => {
 +  let result = null, error = null;
-+  try { result = await desktopControl(action, value, query); }
++  try { result = await desktopControl(action, value, query, audio); }
 +  catch (e) { error = String(e); }
 +  await invoke('desktop_control_reply', {id, result, error});
 +});

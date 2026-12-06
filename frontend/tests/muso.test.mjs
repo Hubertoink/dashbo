@@ -2,10 +2,36 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { get } from 'svelte/store';
-import { coverArt, findMusic, listMusicCrates, playArtist, playMusic, transport } from '../src/lib/stores/muso.ts';
+import { coverArt, findMusic, listMusicCrates, manageRooms, outputVolume, playArtist, playMusic, transport } from '../src/lib/stores/muso.ts';
 
 globalThis.window = {crypto: globalThis.crypto};
 afterEach(clearMocks);
+
+test('a volume gesture for an old room cannot write to the newly selected room', async () => {
+  const calls = [];
+  mockIPC((_, {action, value}) => {
+    calls.push(action);
+    if (action === 'status') return {output:-12, coverKey:null};
+    if (action === 'setVolume') return value;
+    throw new Error(action);
+  });
+  await assert.rejects(outputVolume(null, 80), /Audioausgabe/);
+  assert.deepEqual(calls, ['status']);
+  assert.equal(await outputVolume(-12, 35), 35);
+});
+
+test('group edits send previous membership and refresh playback after confirmation', async () => {
+  const edit = {kind:'group', members:[-12, 34], previous:[]};
+  const actions = [];
+  mockIPC((_, {action, audio}) => {
+    actions.push(action);
+    if (action === 'status') return {output:-12, coverKey:null};
+    assert.deepEqual(audio, edit);
+    return {output:-12, groups:[], players:[], presets:[], presetError:null};
+  });
+  assert.equal((await manageRooms(edit)).output, -12);
+  assert.deepEqual(actions, ['audioRooms', 'status']);
+});
 
 test('returns only the suggestions Muso supplied and preserves the local genre label', async () => {
   const record = {artist: 'Photek', album: 'Modus', genre: 'Drum & Bass', year: null};

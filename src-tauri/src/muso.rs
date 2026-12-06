@@ -12,6 +12,21 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum RoomAction {
+    Refresh {
+        address: Option<std::net::Ipv4Addr>,
+    },
+    Group {
+        members: Vec<i64>,
+        previous: Vec<i64>,
+    },
+    Preset {
+        id: String,
+    },
+}
+
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MusicQuery {
@@ -111,7 +126,7 @@ fn library_request(action: &str, query: Option<&MusicQuery>) -> Result<bool, Str
         | "playCollectionMusic"
         | "findCollectionMusic" => query.is_some_and(|q| q.valid(action)),
         "status" | "open" | "play" | "pause" | "previous" | "next" | "volume" | "setVolume"
-        | "cover" | "outputs" | "selectOutput"
+        | "cover" | "outputs" | "selectOutput" | "audioRooms"
             if query.is_none() =>
         {
             return Ok(false)
@@ -147,7 +162,7 @@ pub(crate) fn end_session(app: &tauri::AppHandle) {
             if id != session {
                 return None;
             }
-            exchange(stream, "pause", None, None, None).await.ok()
+            exchange(stream, "pause", None, None, None, None).await.ok()
         })
         .await;
     });
@@ -203,9 +218,11 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     action: &str,
     value: Option<i64>,
     query: Option<MusicQuery>,
+    audio: Option<RoomAction>,
     session: Option<(tokio::sync::MutexGuard<'_, Option<String>>, String)>,
 ) -> Result<Value, String> {
-    let mut message = json!({"version":1,"action":action,"value":value,"query":query});
+    let mut message =
+        json!({"version":1,"action":action,"value":value,"query":query,"audio":audio});
     if cfg!(target_os = "linux") && action == "open" {
         message["returnToDashbo"] = Value::Bool(true);
     }
@@ -236,6 +253,9 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         return Err("Diese Muso-Steuerschnittstelle ist inkompatibel.".into());
     }
     if let Some(e) = reply["error"].as_str() {
+        if action == "audioRooms" && e == "Invalid Muso control request" {
+            return Err("Für die Raumverwaltung wird Muso 0.1.64 oder neuer benötigt.".into());
+        }
         if matches!(
             action,
             "findOtherMusic" | "playOtherMusic" | "playMusicById"
@@ -433,7 +453,11 @@ pub async fn muso_command(
     action: String,
     value: Option<i64>,
     query: Option<MusicQuery>,
+    audio: Option<RoomAction>,
 ) -> Result<Value, String> {
+    if (action == "audioRooms") != audio.is_some() {
+        return Err("Ungültige Raumaktion.".into());
+    }
     let library_action = library_request(&action, query.as_ref())?;
     if library_action && value.is_some() {
         return Err("Ein numerischer Steuerwert ist für Muso-Bibliotheksabfragen ungültig.".into());
@@ -508,10 +532,14 @@ pub async fn muso_command(
             }
         }
     }
-    let deadline = if library_action { 60 } else { 22 };
+    let deadline = if library_action || action == "audioRooms" {
+        60
+    } else {
+        22
+    };
     let result = timeout(
         Duration::from_secs(deadline),
-        exchange(&mut stream, &action, value, query, session),
+        exchange(&mut stream, &action, value, query, audio, session),
     )
     .await
     .map_err(|_| "Muso hat den Befehl nicht rechtzeitig bestätigt.".to_owned())??;
@@ -693,7 +721,7 @@ mod tests {
                             .unwrap();
                         assert_eq!(stream.read_u8().await.unwrap(), 1);
                     });
-                    let result = exchange(client, action, None, input.map(query), None).await;
+                    let result = exchange(client, action, None, input.map(query), None, None).await;
                     peer.await.unwrap();
                     if reply["error"] == "Invalid Muso control request" {
                         assert!(result.unwrap_err().contains("Muso aktualisieren"));

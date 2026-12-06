@@ -4,11 +4,15 @@
   import Play from '@lucide/svelte/icons/play';
   import Pause from '@lucide/svelte/icons/pause';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
+  import Volume2 from '@lucide/svelte/icons/volume-2';
+  import MusoSound from './MusoSound.svelte';
   import { coverArt, musoPlayback, readMusoLaunchTarget, transport, type MusoLaunchTarget } from '$lib/stores/muso';
   import { pushToast } from '$lib/stores/toast';
   import MusoAlbumPicker from './MusoAlbumPicker.svelte';
 
   let picking = false;
+  let soundOpen = false;
+  let soundButton: HTMLButtonElement;
   let launcher: HTMLButtonElement;
   let details: HTMLDivElement;
   let busy = false;
@@ -60,8 +64,14 @@
       on:click={() => run(playing ? 'pause' : 'play')}>{#if playing}<Pause size={17}/>{:else}<Play size={17}/>{/if}</button>
     <button type="button" aria-label="Nächster Titel" title="Nächster Titel" disabled={busy || !$musoPlayback?.hasRecord}
       on:click={() => run('next')}><SkipForward size={17}/></button>
+    <button type="button" bind:this={soundButton} aria-label="Audioausgabe und Lautstärke" title="Audioausgabe und Lautstärke"
+      aria-haspopup="dialog" aria-expanded={soundOpen} on:click={() => soundOpen = true}><Volume2 size={17}/></button>
   </div>
 </div>
+{#if soundOpen}<MusoSound anchor={soundButton} onClose={() => {
+  soundOpen = false;
+  (expanded ? soundButton : launcher)?.focus({preventScroll:true});
+}}/>{/if}
 {#if picking}<MusoAlbumPicker getLauncher={() => launcher} onClose={() => { picking = false; launcher?.focus({preventScroll:true}); }}/>{/if}
 
 <style>
