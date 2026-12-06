@@ -1,9 +1,12 @@
 <script lang="ts">
   let bridgeIp = '';
   import { settingsDraft } from '$lib/settingsDraft';
+  import { readMusoLaunchTarget, saveMusoLaunchTarget, type MusoLaunchTarget } from '$lib/stores/muso';
   const draft = settingsDraft();
   let desktopMusic = false;
+  let launchTarget: MusoLaunchTarget = 'widget';
   let musicReady = false;
+  $: if (musicReady) draft.field('musoLaunchTarget', 'Musik-Icon', launchTarget, saveMusoLaunchTarget);
   $: if (musicReady) draft.field('desktopMusic', 'Muso-Widget', desktopMusic,
     enabled => localStorage.setItem('dashbo_muso_enabled', enabled ? '1' : '0'));
   import { isDesktop } from '$lib/desktop';
@@ -212,6 +215,7 @@
   onMount(() => {
     if (isDesktop()) {
       desktopMusic = draft.hydrate('desktopMusic', localStorage.getItem('dashbo_muso_enabled') !== '0');
+      launchTarget = draft.hydrate('musoLaunchTarget', readMusoLaunchTarget());
       musicReady = true;
     }
     initMusicDebug();
@@ -833,6 +837,19 @@
     <WidgetSettingsCard title="Muso" icon="" kicker="Musik" enabled={desktopMusic} widgetKey="music"
       on:toggle={() => { desktopMusic = !desktopMusic; }}>
       <p class="text-sm text-white/70">Wiedergabe und Lautstärke auf diesem Gerät steuern.</p>
+      <fieldset class="mt-4" disabled={!desktopMusic}>
+        <legend class="text-sm font-medium text-white/80">Beim Tippen auf das Musik-Icon</legend>
+        <div class="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+          <label class="flex items-center gap-2">
+            <input type="radio" name="muso-launch-target" value="widget" bind:group={launchTarget} />
+            Plattenkiste im Dashboard öffnen
+          </label>
+          <label class="flex items-center gap-2">
+            <input type="radio" name="muso-launch-target" value="app" bind:group={launchTarget} />
+            Muso-App öffnen
+          </label>
+        </div>
+      </fieldset>
     </WidgetSettingsCard>
   {:else}
   <!-- Musik-Anzeige Widget -->

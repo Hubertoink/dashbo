@@ -1,6 +1,6 @@
 [package]
 name = "dashbohub"
-version = "0.2.24"
+version = "0.2.25"
 edition = "2021"
 description = "Lokales Familien-Dashboard"
 authors = ["Dashbohub"]
@@ -9,6 +9,7 @@ authors = ["Dashbohub"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tempfile = "3"
 dashbo-voice = { path = "../backend/voice" }
 tauri = { version = "2", features = [] }
 tauri-plugin-updater = "2.14.1"

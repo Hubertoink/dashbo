@@ -7,6 +7,7 @@ mod hue;
 #[cfg(target_os = "linux")]
 mod linux_webview;
 mod muso;
+mod muso_catalog;
 mod settings;
 mod store;
 mod tasks;
@@ -181,8 +182,15 @@ fn main() {
             updates::check_desktop_update,
             updates::cancel_desktop_update,
             updates::install_desktop_update,
+            muso_catalog::muso_albums,
+            muso_catalog::muso_thumbnail,
             muso::muso_command
         ])
-        .run(tauri::generate_context!())
-        .expect("Dashbohub konnte nicht starten");
+        .build(tauri::generate_context!())
+        .expect("Dashbohub konnte nicht starten")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                muso::end_session(app);
+            }
+        });
 }

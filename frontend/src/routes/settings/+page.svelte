@@ -1314,15 +1314,20 @@
     uploadTotalLabel = totalBytes > 0 ? `${uploadFiles.length} Datei(en)` : null;
 
     let completedBytes = 0;
+    let imported = '';
+    let completedFiles = 0;
     try {
       for (const file of uploadFiles) {
-        await uploadBackgroundWithProgress(file, (loaded: number, total: number) => {
+        const result = await uploadBackgroundWithProgress(file, (loaded: number, total: number) => {
+          if (/\.mp4$/i.test(file.name) && total > 0 && loaded >= total) uploadTotalLabel = 'Live-Wallpaper wird erstellt …';
           const denom = totalBytes > 0 ? totalBytes : 1;
           const currentTotal = total || file.size || 0;
           const currentLoaded = loaded || 0;
           const overall = (completedBytes + Math.min(currentLoaded, currentTotal)) / denom;
           uploadProgress = Math.max(0, Math.min(1, overall));
         });
+        completedFiles++;
+        imported = result.filename;
         completedBytes += file.size || 0;
         uploadProgress = totalBytes > 0 ? Math.max(uploadProgress, completedBytes / totalBytes) : uploadProgress;
       }
@@ -1331,7 +1336,12 @@
       uploadTotalLabel = null;
       uploadProgress = 0;
       await refreshSettings();
+      if (imported) { selectedBackground = imported; backgroundAlpineCloudsEnabled = false; }
     } catch (e) {
+      if (completedFiles) {
+        uploadFiles = uploadFiles.slice(completedFiles);
+        await refreshSettings();
+      }
       const msg = e instanceof Error ? e.message : String(e);
       uploadError = msg || 'Upload fehlgeschlagen.';
     } finally {
@@ -1348,7 +1358,10 @@
     uploadProgress = 0;
     uploadTotalLabel = null;
 
-    const arr = files ? Array.from(files) : [];
+    const arr = Array.from(files ?? []).filter(file =>
+      /\.(?:jpe?g|png|webp|mp4)$/i.test(file.name) || ['image/jpeg', 'image/png', 'image/webp', 'video/mp4'].includes(file.type)
+    );
+    if (files?.length && !arr.length) uploadError = 'Bitte JPEG, PNG, WebP oder MP4 auswählen.';
     if (source === 'folder' && arr.length > 0) {
       pendingFolderFiles = arr;
       folderConfirmOpen = true;

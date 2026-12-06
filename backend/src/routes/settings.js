@@ -1,6 +1,8 @@
 const express = require('express');
 const path = require('path');
 const multer = require('multer');
+const fs = require('node:fs/promises');
+const { importWallpaper } = require('../services/wallpaperService');
 const { z } = require('zod');
 
 const { requireAuth, attachUserContext } = require('../middleware/auth');
@@ -18,7 +20,8 @@ const storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    const video = ext === '.mp4' || file.mimetype === 'video/mp4';
+    const safeExt = video ? '.upload' : ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     cb(null, `bg_${stamp}_${Math.random().toString(16).slice(2)}${safeExt}`);
   }
@@ -618,13 +621,26 @@ settingsRouter.post(
 
     const userId = Number(req.auth?.sub);
 
-    const imageId = `u${userId}/${req.file.filename}`;
+    let name = req.file.filename;
+    if (name.endsWith('.upload')) {
+      try {
+        name = await importWallpaper(req.file);
+      } catch (error) {
+        await fs.rm(req.file.path, { force: true });
+        const missing = error.code === 'ENOENT';
+        return res.status(missing ? 503 : 400).json({ error: missing
+          ? 'FFmpeg ist auf dem Server nicht verfügbar.' : 'Die MP4-Datei konnte nicht importiert werden.' });
+      }
+    }
 
-    await setUserSetting({ userId, key: 'background', value: imageId });
-    return res.status(201).json({
-      filename: imageId,
-      url: `/media/${imageId}`
-    });
+    const imageId = `u${userId}/${name}`;
+    try {
+      await setUserSetting({ userId, key: 'background', value: imageId });
+    } catch (error) {
+      deleteImage({ userId, filename: imageId });
+      return res.status(500).json({ error: 'Hintergrund konnte nicht gespeichert werden.' });
+    }
+    return res.status(201).json({ filename: imageId, url: `/media/${imageId}` });
   }
 );
 

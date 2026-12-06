@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { weekWheelSwipe } from '$lib/weekWheelSwipe';
   import SideSheet from "$lib/components/SideSheet.svelte";
   import { fieldAppearance } from '$lib/livingField/appearance';
   import { DEFAULT_BACKGROUND } from '$lib/planner/preferences';
@@ -628,6 +629,14 @@
     }
 
     weekAllDayRows = rows;
+  }
+
+  function shiftWeek(direction: number) {
+    selectedDate = addDays(selectedDate, direction * weekNavShiftDays);
+    monthAnchor = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+    newDate = toDateInputValue(selectedDate);
+    closePopovers();
+    void refreshWeek();
   }
 
   async function refreshWeek() {
@@ -1299,7 +1308,7 @@
         </div>
       </div>
     {:else if view === 'week'}
-      <div class="flex-1 flex flex-col min-h-0 px-4" in:fly={{ x: 0, duration: 200 }} out:fade={{ duration: 100 }}>
+      <div use:weekWheelSwipe={shiftWeek} class="flex-1 flex flex-col min-h-0 px-4" in:fly={{ x: 0, duration: 200 }} out:fade={{ duration: 100 }}>
         <!-- Week Navigation -->
         <div class="shrink-0 flex items-center justify-between gap-3 mb-3">
           <div class="flex items-center gap-2 text-white/85 text-sm">
@@ -1308,13 +1317,7 @@
               class="h-9 w-9 flex items-center justify-center rounded-lg border border-white/10 hover:bg-white/10"
               aria-label={weekSpan === 7 ? 'Vorherige Woche' : 'Vorherige 3 Tage'}
               title={weekSpan === 7 ? 'Vorherige Woche' : 'Vorherige 3 Tage'}
-              on:click={() => {
-                selectedDate = addDays(selectedDate, -weekNavShiftDays);
-                monthAnchor = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
-                newDate = toDateInputValue(selectedDate);
-                closePopovers();
-                void refreshWeek();
-              }}
+              on:click={() => shiftWeek(-1)}
             >
               <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
@@ -1328,13 +1331,7 @@
               class="h-9 w-9 flex items-center justify-center rounded-lg border border-white/10 hover:bg-white/10"
               aria-label={weekSpan === 7 ? 'Nächste Woche' : 'Nächste 3 Tage'}
               title={weekSpan === 7 ? 'Nächste Woche' : 'Nächste 3 Tage'}
-              on:click={() => {
-                selectedDate = addDays(selectedDate, weekNavShiftDays);
-                monthAnchor = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
-                newDate = toDateInputValue(selectedDate);
-                closePopovers();
-                void refreshWeek();
-              }}
+              on:click={() => shiftWeek(1)}
             >
               <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />

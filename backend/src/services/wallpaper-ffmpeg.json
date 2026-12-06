@@ -1,0 +1,7 @@
+[
+  "-nostdin", "-v", "error", "-abort_on", "empty_output", "-filter_threads", "1",
+  "-protocol_whitelist", "file", "-f", "mov", "-i", "input.mp4",
+  "-map", "0:V:0", "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2", "-q:v", "3", "poster.jpg",
+  "-map", "0:V:0", "-an", "-vf", "fps=12,scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+  "-c:v", "libwebp_anim", "-quality", "65", "-compression_level", "3", "-loop", "0", "motion.webp"
+]

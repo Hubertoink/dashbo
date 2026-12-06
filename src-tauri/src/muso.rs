@@ -128,6 +128,31 @@ fn library_request(action: &str, query: Option<&MusicQuery>) -> Result<bool, Str
 const MAX_REPLY: u64 = 1100 * 1024;
 static LAUNCHED: Mutex<Option<Child>> = Mutex::new(None);
 
+// Only explicit playback commands or a visit to the full player attach music
+// to this dashboard. Polling and browsing a standalone Muso do not.
+static SESSION: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn end_session(app: &tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    CLOSING.store(true, Ordering::SeqCst);
+    let Ok(data) = app.path().data_dir() else {
+        return;
+    };
+    let dir = data.join("app.muso.player");
+    tauri::async_runtime::block_on(async {
+        let _ = timeout(Duration::from_secs(5), async {
+            let session = SESSION.lock().await.take()?;
+            let (id, stream) = connect(&dir).await.ok()?;
+            if id != session {
+                return None;
+            }
+            exchange(stream, "pause", None, None, None).await.ok()
+        })
+        .await;
+    });
+}
+
 fn endpoint(dir: &Path) -> io::Result<String> {
     let id = std::fs::read_to_string(dir.join("desktop-control-v1"))?;
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -140,9 +165,12 @@ fn endpoint(dir: &Path) -> io::Result<String> {
 }
 
 #[cfg(windows)]
-async fn connect(dir: &Path) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+async fn connect(
+    dir: &Path,
+) -> io::Result<(String, tokio::net::windows::named_pipe::NamedPipeClient)> {
     use tokio::net::windows::named_pipe::ClientOptions;
-    let path = format!(r"\\.\pipe\muso-v1-{}", endpoint(dir)?);
+    let id = endpoint(dir)?;
+    let path = format!(r"\\.\pipe\muso-v1-{id}");
     for _ in 0..40 {
         // SECURITY_IDENTIFICATION: the server cannot impersonate the Dashbo process.
         match ClientOptions::new()
@@ -150,7 +178,7 @@ async fn connect(dir: &Path) -> io::Result<tokio::net::windows::named_pipe::Name
             .open(&path)
         {
             Err(e) if e.raw_os_error() == Some(231) => sleep(Duration::from_millis(50)).await,
-            result => return result,
+            result => return result.map(|stream| (id, stream)),
         }
     }
     Err(io::Error::new(
@@ -160,11 +188,14 @@ async fn connect(dir: &Path) -> io::Result<tokio::net::windows::named_pipe::Name
 }
 
 #[cfg(unix)]
-async fn connect(dir: &Path) -> io::Result<tokio::net::UnixStream> {
+async fn connect(dir: &Path) -> io::Result<(String, tokio::net::UnixStream)> {
+    let id = endpoint(dir)?;
     let address = std::env::temp_dir()
-        .join(format!("muso-v1-{}", endpoint(dir)?))
+        .join(format!("muso-v1-{id}"))
         .join("socket");
-    tokio::net::UnixStream::connect(address).await
+    tokio::net::UnixStream::connect(address)
+        .await
+        .map(|stream| (id, stream))
 }
 
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
@@ -172,13 +203,21 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     action: &str,
     value: Option<i64>,
     query: Option<MusicQuery>,
+    session: Option<(tokio::sync::MutexGuard<'_, Option<String>>, String)>,
 ) -> Result<Value, String> {
-    let mut request =
-        serde_json::to_vec(&json!({"version":1,"action":action,"value":value,"query":query}))
-            .map_err(|e| e.to_string())?;
+    let mut message = json!({"version":1,"action":action,"value":value,"query":query});
+    if cfg!(target_os = "linux") && action == "open" {
+        message["returnToDashbo"] = Value::Bool(true);
+    }
+    let mut request = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
     request.push(b'\n');
     let reply: io::Result<Value> = async {
         stream.write_all(&request).await?;
+        // Queue shutdown pause after the play request, without waiting for a
+        // slow decoder or remote speaker to confirm playback.
+        if let Some((mut owner, id)) = session {
+            *owner = Some(id);
+        }
         let mut bytes = vec![];
         let mut reader = BufReader::new(&mut stream).take(MAX_REPLY);
         reader.read_until(b'\n', &mut bytes).await?;
@@ -407,7 +446,7 @@ pub async fn muso_command(
         .data_dir()
         .map_err(|e| e.to_string())?
         .join("app.muso.player");
-    let stream = match connect(&dir).await {
+    let (id, mut stream) = match connect(&dir).await {
         Ok(stream) => stream,
         Err(e)
             if matches!(
@@ -434,6 +473,26 @@ pub async fn muso_command(
         }
         Err(e) => return Err(format!("Muso-Verbindung fehlgeschlagen: {e}")),
     };
+    let controls_playback = matches!(
+        action.as_str(),
+        "open"
+            | "play"
+            | "previous"
+            | "next"
+            | "playArtist"
+            | "playMusic"
+            | "playMusicById"
+            | "playOtherMusic"
+            | "playCollectionMusic"
+    );
+    let session = if controls_playback {
+        Some((SESSION.lock().await, id))
+    } else {
+        None
+    };
+    if CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Dashbo wird beendet.".into());
+    }
     #[cfg(windows)]
     if action == "open" {
         use std::os::windows::io::AsRawHandle;
@@ -450,12 +509,30 @@ pub async fn muso_command(
         }
     }
     let deadline = if library_action { 60 } else { 22 };
-    timeout(
+    let result = timeout(
         Duration::from_secs(deadline),
-        exchange(stream, &action, value, query),
+        exchange(&mut stream, &action, value, query, session),
     )
     .await
-    .map_err(|_| "Muso hat den Befehl nicht rechtzeitig bestätigt.".to_owned())?
+    .map_err(|_| "Muso hat den Befehl nicht rechtzeitig bestätigt.".to_owned())??;
+    #[cfg(target_os = "linux")]
+    if action == "open" {
+        // This open connection identifies the exact dashboard window to return to,
+        // even when both a test build and the regular app are installed.
+        tauri::async_runtime::spawn(async move {
+            if stream.read_u8().await.ok() == Some(2) {
+                let presented = app.get_webview_window("main").is_some_and(|window| {
+                    window
+                        .unminimize()
+                        .and_then(|_| window.show())
+                        .and_then(|_| window.set_focus())
+                        .is_ok()
+                });
+                let _ = stream.write_u8(u8::from(presented)).await;
+            }
+        });
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -616,7 +693,7 @@ mod tests {
                             .unwrap();
                         assert_eq!(stream.read_u8().await.unwrap(), 1);
                     });
-                    let result = exchange(client, action, None, input.map(query)).await;
+                    let result = exchange(client, action, None, input.map(query), None).await;
                     peer.await.unwrap();
                     if reply["error"] == "Invalid Muso control request" {
                         assert!(result.unwrap_err().contains("Muso aktualisieren"));

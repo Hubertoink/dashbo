@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { weekWheelSwipe } from '$lib/weekWheelSwipe';
   import { onMount, setContext, tick } from 'svelte';
   import { cubicInOut } from 'svelte/easing';
   import { fly } from 'svelte/transition';
@@ -303,7 +304,7 @@
   function edit(e:EventDto) {sheet=null;onEdit(e);}
   function create() {sheet=null;onCreate();}
 </script>
-<main class="minimal-week" class:dark-ink={tone === 'dark'} bind:clientWidth={width} bind:clientHeight={height}
+<main use:weekWheelSwipe={calendarView === 'week' ? step : undefined} class="minimal-week" class:dark-ink={tone === 'dark'} bind:clientWidth={width} bind:clientHeight={height}
   style:--week-backdrop-opacity={photo?.textBackdropOpacity}
   on:touchstart|passive={startSwipe} on:touchmove|passive={trackSwipe}
   on:touchend|nonpassive={finishSwipe} on:touchcancel={() => touch = null}>

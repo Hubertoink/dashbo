@@ -33,7 +33,7 @@ function listImages({ userId, includeLegacyRoot = false } = {}) {
   const ownNames = entries
     .filter((e) => e.isFile())
     .map((e) => e.name)
-    .filter((name) => allowed.has(path.extname(name).toLowerCase()))
+    .filter((name) => allowed.has(path.extname(name).toLowerCase()) && !name.endsWith('.live.webp'))
     .sort((a, b) => a.localeCompare(b));
 
   const own = u ? ownNames.map((n) => `u${u}/${n}`) : ownNames;
@@ -45,7 +45,7 @@ function listImages({ userId, includeLegacyRoot = false } = {}) {
   const legacy = rootEntries
     .filter((e) => e.isFile())
     .map((e) => e.name)
-    .filter((name) => allowed.has(path.extname(name).toLowerCase()))
+    .filter((name) => allowed.has(path.extname(name).toLowerCase()) && !name.endsWith('.live.webp'))
     .sort((a, b) => a.localeCompare(b));
 
   // Legacy root uploads have no user prefix.
@@ -75,6 +75,7 @@ function deleteImage({ userId, filename }) {
   const full = path.join(dir, name);
   try {
     fs.unlinkSync(full);
+    if (name.endsWith('.live.jpg')) fs.rmSync(full.slice(0, -3) + 'webp', { force: true });
     return { ok: true };
   } catch (e) {
     if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') return { ok: false, error: 'file_not_found' };

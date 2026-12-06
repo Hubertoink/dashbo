@@ -23,15 +23,16 @@ export function mediaUrl(filename: string): string {
 }
 
 export async function uploadDesktopBackground(file: File, progress?: (done: number, total: number) => void) {
-  if (file.size > 24 * 1024 * 1024) throw new Error('Das Bild darf maximal 24 MB groß sein.');
+  if (file.size > 24 * 1024 * 1024) throw new Error('Die Datei darf maximal 24 MB groß sein.');
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Bild konnte nicht geöffnet werden.'));
+    reader.onerror = () => reject(new Error('Datei konnte nicht geöffnet werden.'));
     reader.onprogress = (e) => progress?.(e.loaded, file.size);
     reader.onload = () => resolve(String(reader.result).split(',')[1]);
     reader.readAsDataURL(file);
   });
+  const filename = file.type === 'video/mp4' && !/\.mp4$/i.test(file.name) ? file.name + '.mp4' : file.name;
   return desktopRequest<{filename: string; url: string}>('/settings/background/upload', {
-    method: 'POST', body: JSON.stringify({ filename: file.name, data })
+    method: 'POST', body: JSON.stringify({ filename, data })
   });
 }

@@ -58,6 +58,12 @@ def exercise():
         if not action.nActions or not action.doAction(0):
             raise RuntimeError(f"Cannot activate {node.name}")
 
+    def open_full_player():
+        launcher = wait_for("Albumauswahl öffnen", lambda n: n.name == "Albumauswahl öffnen"
+                            and n.getRole() in (pyatspi.ROLE_PUSH_BUTTON, pyatspi.ROLE_COMBO_BOX))
+        activate(launcher)
+        activate(button("Muso öffnen"))
+
     button("Anmelden")
     username = wait_for("username", lambda n: n.getRole() != pyatspi.ROLE_PASSWORD_TEXT
                         and n.getState().contains(pyatspi.STATE_EDITABLE))
@@ -67,8 +73,17 @@ def exercise():
     # focus or button action can overtake keystrokes WebKit has not handled yet.
     for keys, value in [("type", EMAIL), ("key", "Tab"), ("type", PASSWORD), ("key", "Return")]:
         subprocess.run(["xdotool", keys, "--clearmodifiers", "--delay", "20", value], check=True)
-    activate(button("Muso öffnen"))
-    print("WebKit rendered Login and the authenticated dashboard; activated its Muso button.", flush=True)
+    open_full_player()
+    activate(button("Zurück zu Dashbo"))
+    deadline = time.monotonic() + 10
+    while subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Muso$"],
+                         stdout=subprocess.DEVNULL).returncode == 0:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The return button did not hide Muso")
+        time.sleep(0.1)
+    open_full_player()
+    button("Zurück zu Dashbo")
+    print("Opened Muso, returned to the authenticated dashboard and reopened the player.", flush=True)
 
 
 if __name__ == "__main__":

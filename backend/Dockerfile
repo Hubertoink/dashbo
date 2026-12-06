@@ -23,7 +23,7 @@ RUN cargo build --release --locked
 
 FROM node-security-base
 COPY --from=voice-build /voice/target/release/dashbo-voice /usr/local/bin/dashbo-voice
-RUN apk add --no-cache tzdata
+RUN apk add --no-cache tzdata ffmpeg
 
 WORKDIR /app
 

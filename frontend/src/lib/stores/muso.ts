@@ -1,6 +1,18 @@
 import { invoke } from '@tauri-apps/api/core';
 import { writable } from 'svelte/store';
 
+export type MusoLaunchTarget = 'widget' | 'app';
+const launchTargetKey = 'dashbo_muso_launch_target';
+
+export function readMusoLaunchTarget(): MusoLaunchTarget {
+  try { return localStorage.getItem(launchTargetKey) === 'app' ? 'app' : 'widget'; }
+  catch { return 'widget'; }
+}
+
+export function saveMusoLaunchTarget(target: MusoLaunchTarget) {
+  localStorage.setItem(launchTargetKey, target);
+}
+
 type Playback = {
   hasRecord: boolean;
   canPlay: boolean;

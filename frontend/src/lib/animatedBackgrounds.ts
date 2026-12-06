@@ -17,3 +17,8 @@ export function motifFocus(motif?: AnimatedBackground) {
 export function selectedMotif(id?: string): AnimatedBackground {
   return animatedBackgrounds.find(motif => motif.id === id) ?? animatedBackgrounds[0];
 }
+
+// Imported wallpapers use the still poster as their normal background ID.
+export function wallpaperAnimation(poster: string): string {
+  return poster.endsWith('.live.jpg') ? poster.slice(0, -3) + 'webp' : '';
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { weekWheelSwipe } from '$lib/weekWheelSwipe';
   import {
     dismissRecurringSuggestion,
     fetchEvents,
@@ -964,7 +965,7 @@
   </div>
 
   <!-- Week Grid -->
-  <div class="flex-1 min-h-0 p-2 overflow-hidden" in:fade={{ duration: 200, delay: 100 }}>
+  <div use:weekWheelSwipe={shiftWeek} class="flex-1 min-h-0 p-2 overflow-hidden" in:fade={{ duration: 200, delay: 100 }}>
     <div class="h-full" in:fly={{ y: 20, duration: 220, delay: 120 }}>
       <WeekPlannerTimeGrid
         {days}

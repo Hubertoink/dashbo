@@ -218,6 +218,39 @@ pub fn decode_name(s: &str) -> Result<String> {
         .decode_utf8()?
         .to_string())
 }
+// The JPG is the gallery entry and the reduced-motion poster. Publish it last so
+// readers never select a wallpaper before the matching animation is available.
+fn import_wallpaper(folder: &Path, stem: &str, bytes: &[u8]) -> Result<()> {
+    let staging = tempfile::tempdir_in(folder)?;
+    fs::write(staging.path().join("input.mp4"), bytes)?;
+    let args: Vec<&str> = serde_json::from_str(include_str!(
+        "../../backend/src/services/wallpaper-ffmpeg.json"
+    ))?;
+    let mut ffmpeg = std::process::Command::new("ffmpeg");
+    // Use the host tool with its own libraries, not the AppImage's private GTK runtime.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPDIR").is_some() {
+        ffmpeg.env_remove("LD_LIBRARY_PATH");
+    }
+    let status = ffmpeg
+        .current_dir(staging.path())
+        .args(args)
+        .status()
+        .map_err(|e| format!("FFmpeg wird für den MP4-Import benötigt: {e}"))?;
+    let motion = staging.path().join("motion.webp");
+    let poster = staging.path().join("poster.jpg");
+    if !status.success() || !poster.is_file() || !motion.is_file() {
+        return Err("Die MP4-Datei enthält kein lesbares Video.".into());
+    }
+    let published = folder.join(format!("{stem}.live.webp"));
+    fs::rename(motion, &published)?;
+    if let Err(e) = fs::rename(poster, folder.join(format!("{stem}.live.jpg"))) {
+        fs::remove_file(published)?;
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 pub fn handle(
     dir: &Path,
     c: &Connection,
@@ -258,7 +291,7 @@ pub fn handle(
         for f in fs::read_dir(dir_images)? {
             let f = f?;
             let n = f.file_name().to_string_lossy().to_string();
-            if f.file_type()?.is_file() && mime(&n).is_some() {
+            if f.file_type()?.is_file() && mime(&n).is_some() && !n.ends_with(".live.webp") {
                 images.push(format!("u{}/{n}", p.id));
             }
         }
@@ -274,22 +307,38 @@ pub fn handle(
     if path == "background/upload" && method == "POST" {
         let data = required(b, "data")?;
         if data.len() > 32 * 1024 * 1024 {
-            return Err("Bild ist zu groß".into());
+            return Err("Datei ist zu groß".into());
         }
         let bytes = STANDARD.decode(data)?;
-        let ext = if bytes.starts_with(&[255, 216, 255]) {
+        let video = b["filename"]
+            .as_str()
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".mp4"));
+        let ext = if video {
+            if bytes.get(4..8) != Some(b"ftyp") {
+                return Err("Ungültige MP4-Datei.".into());
+            }
+            "live.jpg"
+        } else if bytes.starts_with(&[255, 216, 255]) {
             "jpg"
         } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "png"
         } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
             "webp"
         } else {
-            return Err("JPEG, PNG oder WebP erforderlich".into());
+            return Err("JPEG, PNG, WebP oder MP4 erforderlich".into());
         };
-        let name = format!("u{}/{}.{}", p.id, uuid::Uuid::new_v4(), ext);
+        let stem = uuid::Uuid::new_v4().to_string();
+        let name = format!("u{}/{stem}.{ext}", p.id);
         let path = image_path(dir, p.id, &name)?;
-        fs::write(&path, bytes)?;
+        if video {
+            import_wallpaper(&dir_images, &stem, &bytes)?;
+        } else {
+            fs::write(&path, bytes)?;
+        }
         if let Err(e) = put(c, p, "background", &json!(name)) {
+            if video {
+                fs::remove_file(path.with_extension("webp"))?;
+            }
             fs::remove_file(path)?;
             return Err(e);
         }
@@ -306,6 +355,9 @@ pub fn handle(
             let mut items: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
             items.retain(|v| v != &name);
             put(&tx, p, "background.rotateImages", &json!(items))?;
+        }
+        if name.ends_with(".live.jpg") && file.with_extension("webp").is_file() {
+            fs::remove_file(file.with_extension("webp"))?;
         }
         if file.exists() {
             fs::remove_file(file)?;
@@ -373,7 +425,13 @@ pub fn handle(
                 if key == "background.animationMotif"
                     && !matches!(
                         v.as_str(),
-                        Some("alpenwolken" | "morgennebel" | "bahnuebergang" | "waldnebel" | "wasserfall")
+                        Some(
+                            "alpenwolken"
+                                | "morgennebel"
+                                | "bahnuebergang"
+                                | "waldnebel"
+                                | "wasserfall"
+                        )
                     )
                 {
                     return Err("Unbekanntes Hintergrundmotiv.".into());

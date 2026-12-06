@@ -3,6 +3,10 @@
   import ExpandIcon from './ExpandIcon.svelte';
   import { connectionMessage, coverArt, musoPlayback, outputs, selectOutput, setVolume, transport, volume, type Output } from '$lib/stores/muso';
 
+  import MusoAlbumPicker from './MusoAlbumPicker.svelte';
+  let picking = false;
+  let albumButton: HTMLButtonElement;
+
   export let onlyWhenPlaying = false;
 
   let busy = false;
@@ -207,7 +211,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions a11y_no_static_element_interactions -->
 <section class="muso" class:connected={!!$musoPlayback} class:with-record={!!record && !controlsOpen} data-muso-widget aria-label="Muso Musiksteuerung" on:click|stopPropagation on:keydown={onKeydown}>
   <header>
-    <span class="wordmark">Muso</span>
+    <button bind:this={albumButton} class="wordmark" type="button" aria-label="Albumauswahl öffnen" aria-haspopup="dialog" on:click={() => picking = true}>Muso</button>
     {#if !$musoPlayback}<span class="connection" role="status">{error || $connectionMessage}</span>{/if}
     {#if $musoPlayback?.outputName}<span class="room">{$musoPlayback.outputName}</span>{/if}
     <button bind:this={launchButton} class="expand" type="button" aria-label="Muso öffnen" title="Muso öffnen" disabled={busy}
@@ -316,6 +320,7 @@
       </button>
   </footer>
   {/if}
+{#if picking}<MusoAlbumPicker getLauncher={() => albumButton} onClose={() => { picking = false; albumButton?.focus({ preventScroll: true }); }}/>{/if}
 </section>
 {/if}
 

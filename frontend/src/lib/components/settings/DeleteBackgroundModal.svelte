@@ -19,7 +19,7 @@
         class="w-full max-w-md rounded-dialog bg-black/70 border border-white/10 backdrop-blur-md p-5"
         on:click|stopPropagation
       >
-        <div class="text-base font-semibold mb-1">Bild löschen?</div>
+        <div class="text-base font-semibold mb-1">Hintergrund löschen?</div>
         <div class="text-sm text-white/70 mb-4 break-all">{deleteBgFor}</div>
 
         {#if deleteBgError}

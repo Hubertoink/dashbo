@@ -11,6 +11,7 @@
         "section": "utils",
         "depends": [
           "libwebkit2gtk-4.1-0",
+          "ffmpeg",
           "libdbus-1-3",
           "libasound2t64 | libasound2",
           "gstreamer1.0-plugins-base",

@@ -112,10 +112,10 @@ index 9cd38f186c8a4ea8c8bbb0f4234723d74ca930ec..09a00d2c6b885dc240de995c4429208f
                          }
 diff --git a/src-tauri/src/desktop_control.rs b/src-tauri/src/desktop_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2fbc7f797
+index 0000000000000000000000000000000000000000..7361c221d69a8979f18af0b9e984910bb1d0a1d3
 --- /dev/null
 +++ b/src-tauri/src/desktop_control.rs
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,218 @@
 +//! One local request per connection. Only the main window owns the album queue.
 +use serde::{Deserialize, Serialize};
 +use serde_json::{json, Value};
@@ -135,6 +135,7 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +pub(crate) struct Pending {
 +    reply: Mutex<Option<(String, oneshot::Sender<Result<Value, String>>)>>,
 +    listening: AtomicBool,
++    return_channel: tokio::sync::Mutex<Option<tokio::net::UnixStream>>,
 +}
 +
 +#[derive(Clone, Deserialize, Serialize)]
@@ -187,6 +188,8 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +
 +#[derive(Clone, Deserialize, Serialize)]
 +struct Request {
++    #[serde(default, rename = "returnToDashbo")]
++    return_to_dashbo: bool,
 +    version: u8,
 +    action: Action,
 +    value: Option<i64>,
@@ -236,7 +239,14 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +        Duration::from_secs(55)
 +    } else { REPLY_TIMEOUT };
 +    if matches!(request.action, Action::Open) {
++        app.state::<Pending>().return_channel.lock().await.take();
 +        let window = app.get_webview_window("main").ok_or("Muso window is unavailable")?;
++        // Wayland compositors may ignore set_focus on an already mapped window
++        // belonging to another application. Present this explicit visit as a fresh map.
++        if request.return_to_dashbo && std::env::var_os("WAYLAND_DISPLAY").is_some()
++            && window.is_visible().map_err(|e| e.to_string())? && !window.is_focused().map_err(|e| e.to_string())? {
++            window.hide().map_err(|e| e.to_string())?;
++        }
 +        window.unminimize().and_then(|_| window.show()).and_then(|_| window.set_focus())
 +            .map_err(|e| e.to_string())?;
 +    }
@@ -256,14 +266,19 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +    result
 +}
 +
-+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, app: &AppHandle) -> io::Result<()> {
++async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, app: &AppHandle) -> io::Result<bool> {
 +    let mut line = Vec::new();
 +    let mut reader = BufReader::new(&mut *stream).take(MAX_REQUEST);
 +    timeout(Duration::from_secs(2), reader.read_until(b'\n', &mut line)).await??;
++    let mut offer_return = false;
 +    let result = match serde_json::from_slice::<Request>(&line) {
-+        Ok(request) if line.last() == Some(&b'\n') => dispatch(app, request).await,
++        Ok(request) if line.last() == Some(&b'\n') => {
++            offer_return = matches!(request.action, Action::Open) && request.return_to_dashbo;
++            dispatch(app, request).await
++        }
 +        _ => Err("Invalid Muso control request".into()),
 +    };
++    let keep_open = offer_return && result.is_ok();
 +    let envelope = match result {
 +        Ok(data) => json!({"version":1,"data":data}),
 +        Err(error) => json!({"version":1,"error":error}),
@@ -271,8 +286,24 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +    let mut reply = serde_json::to_vec(&envelope)?;
 +    reply.push(b'\n');
 +    timeout(Duration::from_secs(3), stream.write_all(&reply)).await??;
-+    let _ = timeout(Duration::from_secs(2), stream.read_u8()).await;
-+    Ok(())
++    let acknowledged = matches!(timeout(Duration::from_secs(2), stream.read_u8()).await, Ok(Ok(1)));
++    Ok(keep_open && acknowledged)
++}
++
++#[tauri::command]
++pub(crate) async fn return_to_dashbo(window: tauri::WebviewWindow, state: State<'_, Pending>) -> Result<(), String> {
++    if window.label() != "main" { return Err("Main window required".into()); }
++    let mut visit = state.return_channel.lock().await;
++    let mut channel = visit.take().ok_or("Dashbo ist nicht mehr verbunden.")?;
++    let presented = timeout(Duration::from_secs(3), async {
++        channel.write_u8(2).await?;
++        channel.read_u8().await
++    }).await;
++    if !matches!(presented, Ok(Ok(1))) {
++        return Err("Dashbo ist nicht mehr erreichbar.".into());
++    }
++    // Hide only this window. The audio engine and the selected queue stay alive.
++    window.hide().map_err(|e| e.to_string())
 +}
 +
 +async fn advertise(dir: &Path, id: &str) -> io::Result<()> {
@@ -297,7 +328,10 @@ index 0000000000000000000000000000000000000000..2df834362d5d302ac1f880aaffcbc1c2
 +    advertise(dir, &id).await?;
 +    loop {
 +        let (mut stream, _) = listener.accept().await?;
-+        let _ = serve(&mut stream, &app).await;
++        if serve(&mut stream, &app).await.unwrap_or(false) {
++            *app.state::<Pending>().return_channel.lock().await = Some(stream);
++            let _ = app.emit_to("main", "dashbo-return-available", ());
++        }
 +    }
 +}
 diff --git a/src-tauri/src/heos.rs b/src-tauri/src/heos.rs
@@ -414,7 +448,7 @@ index 197d347539024d393d34fbba1a806660ebc5196b..938260df808778afd2945444e913e381
  
  fn membership(groups: &[Group], leader: i64) -> Vec<i64> {
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
-index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..99cc53b3c967b84a1b1ceff3f8f9e27aabe597b7 100644
+index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..d5bf431c4bcfe387cbf5119d7162c5f67cd94ef8 100644
 --- a/src-tauri/src/main.rs
 +++ b/src-tauri/src/main.rs
 @@ -5,6 +5,8 @@ mod archive;
@@ -428,25 +462,22 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..99cc53b3c967b84a1b1ceff3f8f9e27a
  mod db;
 @@ -292,14 +294,28 @@ async fn transfer_library_art(app: AppHandle, importing: bool) -> R<Option<archi
  }
- 
+
  #[tauri::command]
 -fn get_tracks(state: State<'_, AppState>, album_id: String) -> R<Vec<db::Track>> {
 -    db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)
--}
--
--#[tauri::command]
--async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>) -> R<()> {
--    state.player.send(audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
--        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false) });
 +async fn get_tracks(state: State<'_, AppState>, album_id: String, playable_start: Option<bool>) -> R<Vec<db::Track>> {
 +    let tracks = db::tracks(&*state.db.lock().map_err(err)?, &album_id).map_err(err)?;
 +    if playable_start != Some(true) { return Ok(tracks); }
 +    tauri::async_runtime::spawn_blocking(move || {
 +        tracks.into_iter().skip_while(|track| audio::check_track(&track.path).is_err()).collect()
 +    }).await.map_err(err)
-+}
-+
-+#[tauri::command]
+ }
+
+ #[tauri::command]
+-async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>) -> R<()> {
+-    state.player.send(audio::Cmd::Play { path, duration: duration.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()), id: playback_id.unwrap_or_default(), lead: vinyl_lead, after: after_playback_id,
+-        last_track: last_track.unwrap_or(false), runout_seconds: runout_seconds.unwrap_or(0), change: change_at_end.unwrap_or(false) });
 +async fn play_track(app: AppHandle, state: State<'_, AppState>, path: String, duration: Option<f64>, playback_id: Option<u64>, vinyl_lead: Option<audio::Lead>, after_playback_id: Option<u64>, last_track: Option<bool>, runout_seconds: Option<u32>, change_at_end: Option<bool>, requested_output: Option<heos::RequestedOutput>) -> R<()> {
 +    let (confirmed, receipt) = if requested_output.is_some() {
 +        let file = path.clone();
@@ -497,7 +528,7 @@ index 0cd2eb8d4fda49c16cc65ef7f5dfeff8f841c7f6..99cc53b3c967b84a1b1ceff3f8f9e27a
              }
          })
          .invoke_handler(tauri::generate_handler![
-+            desktop_control::desktop_control_ready, desktop_control::desktop_control_reply,
++            desktop_control::desktop_control_ready, desktop_control::desktop_control_reply, desktop_control::return_to_dashbo,
              heos::heos_rooms,
              heos::heos_output,
              heos::heos_group,
@@ -657,8 +688,20 @@ index 015360687d585c6afb83db59a91bf99df2e02a46..4989ac3d63a380711a41a17e180c1aa6
      if (!busy) endGroup();
      dialog.classList.toggle('from-player', fromPlayer);
      dialog.showModal();
+diff --git a/ui/index.html b/ui/index.html
+index f5fe205924d53046e86dc03c31e0f952e8acd446..835409f5caca6b4503f22ae1c7742b9ba8e9e230 100644
+--- a/ui/index.html
++++ b/ui/index.html
+@@ -8,6 +8,7 @@
+   <link rel="stylesheet" href="style.css" />
+ </head>
+ <body>
++  <button type="button" id="returnToDashbo" hidden><span aria-hidden="true">←</span> Zurück zu Dashbo</button>
+   <!-- First launch -->
+   <section id="onboard" class="screen hidden">
+     <div class="onboard-inner">
 diff --git a/ui/main.js b/ui/main.js
-index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f62724528 100644
+index ca25875553d4536ce69f6a6eb4f95d57feaa4373..8e037483c1ef99f6c3b281d4f618e7bc4935ee50 100644
 --- a/ui/main.js
 +++ b/ui/main.js
 @@ -842,12 +842,8 @@ async function loadAlbums() {
@@ -708,7 +751,7 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f
 @@ -1063,42 +1069,9 @@ window.__TAURI__.app.getVersion()
    .then(version => { $('menuVersion').textContent = `Muso v${version}`; })
    .catch(error => console.warn('Could not read Muso version', error));
- 
+
 -let availableUpdate;
 -$('menuVersion').addEventListener('click', async () => {
 -  const button = $('menuVersion');
@@ -749,12 +792,21 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f
 +$('menuVersion').addEventListener('click', () => {
 +  $('updateStatus').textContent = 'Muso is updated with Dashbohub.';
  });
- 
+
  function openMenu() {
-@@ -3102,4 +3075,311 @@ window.addEventListener('keydown', (e) => {
+@@ -3034,7 +3007,7 @@ listen('atmos-progress', ({ payload }) => {
+ /* ---------------- keyboard ---------------- */
+
+ window.addEventListener('keydown', (e) => {
+-  if (['clearSearch', 'exitFullscreen', 'paintingCredit'].includes(e.target.id) && (e.key === 'Enter' || e.key === ' ')) return;
++  if (['clearSearch', 'exitFullscreen', 'paintingCredit', 'returnToDashbo'].includes(e.target.id) && (e.key === 'Enter' || e.key === ' ')) return;
+   const modalOpen = [...document.querySelectorAll('.modal')].some((m) => !m.classList.contains('hidden'));
+   if (document.querySelector('.library-dialog[open]')) return;
+   if (e.key === 'F11') {
+@@ -3102,4 +3075,323 @@ window.addEventListener('keydown', (e) => {
  window.addEventListener('resize', layout);
  window.addEventListener('contextmenu', (e) => e.preventDefault());
- 
+
 +function desktopSleeves() {
 +  const album = state.playing?.album || focused();
 +  const index = album ? state.albums.findIndex(entry => entry.id === album.id || entry.members?.includes(album.id)) : -1;
@@ -1023,6 +1075,7 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f
 +      return desktopPlayMusic(query);
 +    case 'playMusic': return desktopPlayMusic(query);
 +    case 'open':
++      returnButton.hidden = true;
 +      if (state.view === 'album') closeAlbum();
 +      break;
 +    case 'play':
@@ -1055,12 +1108,23 @@ index ca25875553d4536ce69f6a6eb4f95d57feaa4373..c6ab605642c3ddee8439982c82db4b7f
 +  }
 +  return desktopPlayback();
 +}
-+listen('desktop-control', async ({payload:{id, action, value, query}}) => {
++const returnButton = document.getElementById('returnToDashbo');
++returnButton.addEventListener('click', async () => {
++  returnButton.disabled = true;
++  returnButton.hidden = true;
++  try { await invoke('return_to_dashbo'); }
++  catch (error) { toast(String(error), 4500); }
++  finally { returnButton.disabled = false; }
++});
++const returnListener = listen('dashbo-return-available', () => { returnButton.hidden = false; });
++
++const controlListener = listen('desktop-control', async ({payload:{id, action, value, query}}) => {
 +  let result = null, error = null;
 +  try { result = await desktopControl(action, value, query); }
 +  catch (e) { error = String(e); }
 +  await invoke('desktop_control_reply', {id, result, error});
-+}).then(() => invoke('desktop_control_ready')).catch(e => console.warn('Desktop control unavailable', e));
++});
++Promise.all([returnListener, controlListener]).then(() => invoke('desktop_control_ready')).catch(e => console.warn('Desktop control unavailable', e));
 +
  boot().catch((e) => toast(String(e), 8000));
 diff --git a/ui/player-volume.js b/ui/player-volume.js
@@ -1126,3 +1190,20 @@ index 2cbd3fe615145cb088cba5ff556c8d146162b521..466dee65711b112828866be0b1ac2484
 +  }
 +  return {close, refresh, remoteVolume, settled:() => sending};
  }
+diff --git a/ui/style.css b/ui/style.css
+index cce8f5eb7a2633fbd35bca408bc5db205d7b2c4b..fd3aed1a9bcbe398527ea1b22a4fcf223d557f81 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -1537,3 +1537,12 @@ dialog.from-player .modal-scroll { padding: 0 var(--card-pad-x) 8px; }
+ @media (prefers-reduced-motion: reduce) {
+   #librarySaver, #librarySaver img { transition: none; }
+ }
++
++#returnToDashbo {
++  position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
++  z-index: 35; min-height: 48px; padding-inline: 14px; border: 1px solid var(--ink-faint);
++  border-radius: 24px; background: #252522; color: var(--ink); font-size: 14px;
++}
++#returnToDashbo[hidden] { display: none; }
++#returnToDashbo:focus-visible { outline: 2px solid currentColor; }
++body:has(#returnToDashbo:not([hidden])) :is(.corner-left, #counter) { top: calc(max(12px, env(safe-area-inset-top)) + 54px); }
