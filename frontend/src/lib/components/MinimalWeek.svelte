@@ -290,7 +290,7 @@
     <button class="weather" aria-label="Wetter" on:click={()=>sheet='weather'}><slot name="weather"/></button>
   </header>
   <section aria-label={calendarView === 'months' ? 'Monatsübersicht' : 'Wochenkalender'}>
-    <div class="toolbar">
+    <div class="toolbar" class:with-muso={musicEnabled && isDesktop()}>
       <nav aria-label="Kalendernavigation">
         <button aria-label="Monatsübersicht" aria-pressed={calendarView === 'months'}
           title={calendarView === 'months' ? 'Wochenansicht anzeigen' : 'Monatsübersicht anzeigen'}
@@ -418,6 +418,7 @@
   .toolbar {gap:8px;flex-wrap:wrap;margin-bottom:18px;}
   nav {gap:4px;position:relative;}
   nav[aria-label="Dashboard-Werkzeuge"] {max-width:100%;flex-wrap:wrap;}
+  .with-muso,.with-muso nav {flex-wrap:nowrap;}
   nav button,nav a {min-width:40px;height:40px;padding:0 8px;display:grid;place-items:center;border-radius:50px;color:var(--week-muted);}
   nav :is(button,a):hover,nav .add {background:color-mix(in srgb,currentColor 10%,transparent);color:var(--week-ink);}
   .add span {display:none;}
@@ -448,6 +449,8 @@
   .day-entry {width:100%;padding:12px 0;border-bottom:1px solid #ffffff24;text-align:left;gap:12px;}
   .new-event {gap:8px;margin:20px 0 0 auto;}
   @media(max-width:900px){
+    .with-muso {display:grid;grid-template-columns:minmax(0,1fr);}
+    .with-muso nav:last-child {justify-self:end;}
     .minimal-week {--week-bottom:env(safe-area-inset-bottom,0px);}
     .week-window {--week-gap:6vw;}
     .days {--day-gap:clamp(12px,3vw,24px);grid-template-columns:none;grid-auto-flow:column;
@@ -460,6 +463,9 @@
   @media(max-width:600px){
     .minimal-week {--week-edge:16px;--week-top:max(20px,env(safe-area-inset-top));gap:24px;overflow-y:auto;}
     .toolbar {display:grid;gap:8px;margin-bottom:12px;}
+    /* The compact playback strip opens above both rows of buttons. */
+    .with-muso {position:relative;margin-top:50px;}
+    .with-muso nav:last-child {position:static;justify-self:stretch;flex-wrap:wrap;}
     nav {gap:0;}
     nav button,nav a,.day-head {min-height:44px;min-width:44px;}
     nav .add {display:flex;align-items:center;gap:5px;margin-left:auto;padding-inline:12px;}
