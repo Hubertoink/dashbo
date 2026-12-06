@@ -121,12 +121,10 @@
 .settings-shell.settings-minimal button:is(.bg-white\/10, .bg-white\/15, .bg-white\/20, .secondary, .action, .check, .cancel, [class*="bg-emerald-500"], [class*="bg-cyan-500"]):hover:enabled {
   background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .35);
 }
-.settings-shell.settings-minimal :is(.dashbo-primary, .liquid) {
+.settings-shell.settings-minimal .dashbo-primary {
   background: #fff; color: #000; border: 0; border-radius: 999px; box-shadow: none; font-weight: 500; outline: none;
 }
-.settings-shell.settings-minimal :is(.dashbo-primary, .liquid):hover:enabled { box-shadow: none; background: rgba(255, 255, 255, .85); }
-.settings-shell.settings-minimal .liquid::before { background: rgba(0, 0, 0, .12); mask-image: none; }
-.settings-shell.settings-minimal .liquid.working { outline: 0; }
+.settings-shell.settings-minimal .dashbo-primary:hover:enabled { box-shadow: none; background: rgba(255, 255, 255, .85); }
 .settings-shell.settings-minimal :is(.danger, .text-action) { background: transparent; border: 0; color: var(--m-dim); font-weight: 400; padding-inline: 0; box-shadow: none; }
 .settings-shell.settings-minimal .danger:hover:enabled { color: #ff8a8a; background: transparent; }
 .settings-shell.settings-minimal .text-action:hover:enabled { color: var(--m-fg); }

@@ -62,10 +62,11 @@
   <div class="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <strong class="text-sm">Dashbohub{version ? ' ' + version : ''}</strong>
-      <div class="controls">
-        <button bind:this={action} type="button" class="liquid" class:working={installing}
-          class:indeterminate={downloading && percent === null} class:filled={percent === 100}
-          style:--fill-offset={(percent ?? 0) - 100 + '%'}
+      <div class="update-control" class:working={installing} style:--progress={(percent ?? 0) + '%'}>
+        {#if installing}
+          <div class="wave" class:indeterminate={percent === null} class:full={percent === 100} aria-hidden="true"></div>
+        {/if}
+        <button bind:this={action} type="button" class="update-action"
           disabled={checking || installing || (result?.available && ($draft.count > 0 || $draft.saving))}
           on:click={() => result?.available ? install() : check()}>
           <span>
@@ -78,8 +79,8 @@
           </span>
         </button>
         {#if downloading}
-          <button type="button" class="cancel" aria-label="Download abbrechen" title="Download abbrechen"
-            disabled={!downloadStarted || cancelling} on:click={cancelDownload}><X size={18} /></button>
+          <button type="button" class="cancel-download" aria-label="Download abbrechen" title="Download abbrechen"
+            disabled={!downloadStarted || cancelling} on:click={cancelDownload}><X size={16} /></button>
         {/if}
       </div>
     </div>
@@ -97,36 +98,44 @@
   </div>
 </section>
 <style>
-  .controls { display:flex; align-items:center; gap:.45rem; max-width:100%; }
-  .liquid,.cancel {
-    min-height:44px; border:1px solid #ffffffbd; border-radius:12px;
-    color:#212333; background:linear-gradient(165deg,#fff,#e3e5ef 70%,#f2f1f7);
-    box-shadow:inset 0 1px 1px #fff,0 3px 12px #08081336;
+  .update-control {
+    display:flex; position:relative; isolation:isolate; overflow:hidden;
+    width:12.75rem; max-width:100%; min-height:44px; border-radius:999px;
+    color:#171719; background:#fff; font-size:.875rem; font-weight:600; font-variant-numeric:tabular-nums;
   }
-  .liquid {
-    position:relative; isolation:isolate; overflow:hidden; width:11.5rem; min-width:0; padding:.55rem 1rem;
-    font-size:.875rem; font-weight:600; font-variant-numeric:tabular-nums;
-    transition:transform 180ms ease-out;
+  .working { color:#fff; background:#26262c; }
+  .update-action { flex:1; min-width:0; padding:.55rem .75rem; border-radius:inherit; }
+  .update-action:enabled:hover { background:#eee; }
+  .cancel-download {
+    position:relative; display:grid; place-items:center; flex:0 0 44px;
+    border-radius:0 999px 999px 0; color:inherit;
   }
-  .liquid::before {
-    content:''; position:absolute; inset:0; z-index:-1;
-    background:radial-gradient(ellipse at 12% 100%,#e7a9dc,transparent 58%),
-      radial-gradient(ellipse at 72% 0%,#a7c7ff,transparent 66%),linear-gradient(110deg,#c8aff6,#95c9ff);
-    mask-image:linear-gradient(90deg,black 90%,transparent);
-    transform:translateX(-100%);
+  .cancel-download::before {
+    content:''; position:absolute; left:0; height:16px; width:1px; background:#ffffff40;
   }
-  .liquid.working { outline:2px solid #81b9ff; outline-offset:2px; }
-  .liquid.working::before { transform:translateX(var(--fill-offset)); transition:transform 240ms cubic-bezier(.2,.8,.2,1); }
-  .liquid.filled::before { mask-image:none; }
-  .liquid.indeterminate::before { transform:translateX(-70%); opacity:.38; animation:breathe 1.4s ease-in-out infinite alternate; }
-  .liquid strong { font-weight:700; margin-inline-end:.25em; }
-  .liquid:enabled:hover,.cancel:enabled:hover { box-shadow:inset 0 0 0 2px #fff,0 4px 14px #10122466; }
-  .liquid:enabled:active { transform:scale(.98); }
-  button:disabled:not(.working) { opacity:.62; }
-  .cancel { display:grid; place-items:center; width:44px; flex:none; }
-  @keyframes breathe { to { opacity:.7; } }
+  .cancel-download:enabled:hover { background:#ffffff20; }
+  .cancel-download:disabled,.update-control:not(.working) button:disabled { opacity:.55; }
+  button:focus-visible { outline:2px solid currentColor; outline-offset:-4px; }
+  .wave {
+    position:absolute; z-index:-1; inset:0 auto 0 0; width:var(--progress); pointer-events:none;
+    background:#50586c;
+    mask:linear-gradient(#000 0 0) left / max(0px, calc(100% - 9px)) 100% no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='44' viewBox='0 0 10 44'%3E%3Cpath d='M0 0H5Q14 11 5 22T5 44H0Z'/%3E%3C/svg%3E") right 0 top 0 / 10px 44px repeat-y;
+    transition:width 240ms ease-out; animation:ripple 1.8s linear infinite;
+  }
+  .wave::before {
+    content:''; position:absolute; inset:0;
+    background: url('../../assets/voice-roehre.jpg') center / 230px auto,
+      linear-gradient(110deg,#343844 10%,#78677f 35%,#527285 52%,#454858 72%,#78677f);
+    background-size:230px auto,260px 100%; background-blend-mode:soft-light;
+    animation:current 5s ease-in-out infinite alternate;
+  }
+  .wave.full { mask:none; }
+  .wave.indeterminate { width:42%; animation:ripple 1.8s linear infinite, travel 2.2s ease-in-out infinite alternate; }
+  @keyframes ripple { to { mask-position:left, right 0 top 44px; } }
+  @keyframes current { to { background-position:65% 60%,100px 0; } }
+  @keyframes travel { to { transform:translateX(138%); } }
   @media (prefers-reduced-motion:reduce) {
-    .liquid,.liquid.working::before { transition:none; }
-    .liquid.indeterminate::before { animation:none; }
+    .wave,.wave::before,.wave.indeterminate { transition:none; animation:none; }
   }
 </style>

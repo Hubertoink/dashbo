@@ -42,11 +42,11 @@
       on:click={() => run('next')}><SkipForward size={17}/></button>
   </div>
 {:else}
-  <button class="idle dashbo-dialog-glass" type="button" bind:this={launcher} aria-haspopup={opensWidget ? 'dialog' : undefined} aria-label={launchLabel} title={launchLabel} disabled={busy} on:click={launch}><Music2 size={18}/></button>
+  <button class="idle" type="button" bind:this={launcher} aria-haspopup={opensWidget ? 'dialog' : undefined} aria-label={launchLabel} title={launchLabel} disabled={busy} on:click={launch}><Music2 size={18}/></button>
 {/if}
 {#if picking}<MusoAlbumPicker getLauncher={() => launcher} onClose={() => { picking = false; launcher?.focus(); }}/>{/if}
 <style>
-  .now-playing, .idle {
+  .now-playing {
     --glass-tint: rgb(20 23 25 / 51%);
     --glass-blur: 14px;
     --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 13%), 0 3px 12px rgb(0 0 0 / 18%);
@@ -54,7 +54,8 @@
   }
   .now-playing {display:flex;align-items:center;gap:2px;max-width:100%;padding:2px 3px;border-radius:10px;}
   button {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#e8e6e1;flex:none;}
-  .idle:hover {--glass-tint:rgb(37 42 46 / 63%);}
+  .idle {color:var(--week-muted);background:transparent;border:0;}
+  .idle:hover {color:var(--week-ink);background:color-mix(in srgb,currentColor 10%,transparent);}
   .now-playing button:hover {background:rgb(255 255 255 / 10%);}
   button:focus-visible {outline:2px solid currentColor;outline-offset:-3px;}
   button:disabled {opacity:.5;}

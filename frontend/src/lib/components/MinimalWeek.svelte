@@ -123,7 +123,6 @@
       if (!columns.length) return;
       const left = node.scrollLeft;
       const first = columns.reduce((a,b) => Math.abs(a.offsetLeft-left) <= Math.abs(b.offsetLeft-left) ? a : b);
-      node.style.removeProperty('scroll-snap-type');
       if (Math.abs(left - first.offsetLeft) > 1) {
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
         node.scrollTo({left:first.offsetLeft, behavior:reduced ? 'instant' : 'smooth'});
@@ -136,7 +135,7 @@
       clearTimeout(timer);
       timer = setTimeout(settle, 160);
     }
-    function touchStart() { touching = true; clearTimeout(timer); node.style.removeProperty('scroll-snap-type'); }
+    function touchStart() { touching = true; clearTimeout(timer); }
     function touchEnd(e: TouchEvent) { touching = !!e.touches.length; schedule(); }
     node.addEventListener('scroll', schedule, {passive:true});
     node.addEventListener('touchstart', touchStart, {passive:true});
@@ -244,29 +243,6 @@
   };
   let touch: WeekTouch | null = null;
 
-  function scrollWeekWithWheel(event: WheelEvent & { currentTarget: HTMLElement }) {
-    const mode = event.deltaMode;
-    if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
-        event.shiftKey || event.altKey || event.deltaX !== 0 || !event.deltaY) return;
-
-    const days = event.currentTarget;
-    const forward = event.deltaY > 0;
-    const maxLeft = days.scrollWidth - days.clientWidth;
-    if (forward ? days.scrollLeft >= maxLeft - 1 : days.scrollLeft <= 0) return;
-
-    // Let long appointment lists scroll normally until they reach their edge.
-    const list = event.target instanceof Element ? event.target.closest<HTMLElement>('.entries') : null;
-    if (list && (forward ? list.scrollTop + list.clientHeight < list.scrollHeight - 1 : list.scrollTop > 0)) return;
-
-    let distance = event.deltaY;
-    if (mode === WheelEvent.DOM_DELTA_LINE) distance *= parseFloat(getComputedStyle(days).lineHeight) || 16;
-    if (mode === WheelEvent.DOM_DELTA_PAGE) distance *= days.clientWidth;
-    event.preventDefault();
-    // Restore snapping after the wheel motion settles.
-    days.style.scrollSnapType = 'none';
-    days.scrollLeft += distance;
-  }
-
   function startSwipe(event: TouchEvent) {
     touch = null;
     if (event.touches.length !== 1 || !(event.target instanceof Element) ||
@@ -350,8 +326,7 @@
             <div class="week-window">
               <div class="week-band" bind:this={band}>
                 {#each pages as page (compact ? 'mobile' : page[0].date.getTime())}
-                  <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}
-                    on:wheel|nonpassive={scrollWeekWithWheel}>
+                  <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}>
                     {#each page as day (day.date.getTime())}
                       <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
                         <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>

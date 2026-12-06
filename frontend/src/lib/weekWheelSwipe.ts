@@ -1,29 +1,47 @@
-// Touchpads report horizontal two-finger swipes as a stream of wheel events.
+function canScrollVertically(target: Element, boundary: HTMLElement, delta: number) {
+  for (let el: Element | null = target; el; el = el.parentElement) {
+    const remaining = delta > 0 ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+    if (remaining > 1 && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) return true;
+    if (el === boundary) break;
+  }
+  return false;
+}
+
 export function weekWheelSwipe(node: HTMLElement, step?: (direction: number) => void) {
   let lastEvent = -Infinity;
   let distance = 0;
-  let stepped = false;
+  let consumed = false;
+  let lastDirection = 0;
 
   function wheel(event: WheelEvent) {
     if (!step || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest('dialog, [role="dialog"], input, select, textarea, [contenteditable="true"]')) return;
 
-    const now = event.timeStamp;
-    if (now - lastEvent > 240) {
+    const mode = event.deltaMode;
+    const x = Math.abs(event.deltaX), y = Math.abs(event.deltaY);
+    if ((!x && !y) || Math.max(x, y) < 1.5 * Math.min(x, y)) return;
+    const horizontal = x > y;
+    const delta = horizontal ? event.deltaX : event.deltaY;
+    const direction = Math.sign(delta);
+    if (event.timeStamp - lastEvent > 240 || direction !== lastDirection) {
       distance = 0;
-      stepped = false;
+      consumed = false;
     }
-    lastEvent = now;
-    if (!event.deltaX || Math.abs(event.deltaX) < 1.5 * Math.abs(event.deltaY)) return;
+    lastEvent = event.timeStamp;
+    lastDirection = direction;
+    if (!horizontal && canScrollVertically(target, node, delta)) {
+      // Reaching the bottom of a list during one gesture must not also turn the week.
+      consumed = true;
+      return;
+    }
     if (event.cancelable) event.preventDefault();
 
-    // Consume the momentum tail without advancing several weeks from one swipe.
-    if (stepped) return;
-    const mode = event.deltaMode;
-    const unit = mode === WheelEvent.DOM_DELTA_PAGE ? node.clientWidth : mode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
-    distance += event.deltaX * unit;
-    if (Math.abs(distance) >= 52) {
-      stepped = true;
-      step(Math.sign(distance));
+    if (consumed) return;
+    distance += Math.abs(delta);
+    if (mode !== WheelEvent.DOM_DELTA_PIXEL || distance >= (horizontal ? 52 : 40)) {
+      consumed = true;
+      step(direction);
     }
   }
 
@@ -33,7 +51,7 @@ export function weekWheelSwipe(node: HTMLElement, step?: (direction: number) => 
       if (step === next) return;
       step = next;
       distance = 0;
-      stepped = false;
+      consumed = false;
     },
     destroy() { node.removeEventListener('wheel', wheel); }
   };
