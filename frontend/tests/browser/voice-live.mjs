@@ -5,6 +5,7 @@ try {
   const {page, openMicrophone, completed, wait, button, errors} = await openFixture();
   await openMicrophone([completed], {live:true});
   await wait(() => window.qa.channel?.readyState === 'open');
+  assert.equal(await page.evaluate(() => qa.liveVoice), 'nuri');
   await page.evaluate(() => {
     const send = event => qa.channel.send(JSON.stringify(event));
     for (const delta of ['Was steht ', 'morgen an?']) send({type:'session.input_transcript.delta',delta,start_ms:20});

@@ -1,3 +1,19 @@
+export const liveVoices = {nuri:'Nuri', juni:'Juni', flitz:'Flitz', marin:'Marin'};
+const voiceKey = 'dashbo_live_voice';
+
+export function readLiveVoice(): string {
+  try {
+    const id = localStorage.getItem(voiceKey);
+    if (id && Object.hasOwn(liveVoices, id)) return id;
+  } catch { /* Use the default when storage is unavailable. */ }
+  return 'nuri';
+}
+
+export function saveLiveVoice(id: string) {
+  if (!Object.hasOwn(liveVoices, id)) throw new Error('Unbekannte Live-Stimme.');
+  localStorage.setItem(voiceKey, id);
+}
+
 export function readVoiceLive() {
   try { return localStorage.getItem('dashbo_voice_live') !== 'false'; }
   catch { return false; }

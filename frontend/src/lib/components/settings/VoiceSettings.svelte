@@ -3,7 +3,7 @@
   import { isDesktop } from '$lib/desktop';
   import { voiceRequest } from '$lib/api';
   import { settingsDraft } from '$lib/settingsDraft';
-  import { readVoiceLive, saveVoiceLive, readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
+  import { liveVoices, readLiveVoice, saveLiveVoice, readVoiceLive, saveVoiceLive, readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
   import WakeWordSettings from './WakeWordSettings.svelte';
   import MicrophoneSettings from './MicrophoneSettings.svelte';
 
@@ -21,6 +21,7 @@
   let config: Config = {configured:false, verification:null};
   let attempt: Verification | null = null;
   let checkFailed = false;
+  let initialVoice = 'nuri', voice = 'nuri';
   let initialLive = true, live = true;
   let initialAutoSend = true, autoSend = true, preferenceLoaded = false;
   $: display = attempt ?? (checkFailed ? null : config.verification);
@@ -33,6 +34,8 @@
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
   onMount(() => {
+    initialVoice = readLiveVoice();
+    voice = draft.hydrate('live-voice', initialVoice);
     initialLive = readVoiceLive();
     live = draft.hydrate('voice-live', initialLive);
     initialAutoSend = readVoiceAutoSend();
@@ -40,6 +43,7 @@
     preferenceLoaded = true;
     void load();
   });
+  $: if (preferenceLoaded) draft.track('live-voice', 'Live-Stimme', initialVoice, voice, saveLiveVoice);
   $: if (preferenceLoaded) draft.track('voice-live', 'GPT-Live-1.2', initialLive, live, saveVoiceLive);
   $: if (preferenceLoaded) draft.track('voice-auto-send', 'Nach Sprechpause automatisch senden',
     initialAutoSend, autoSend, saveVoiceAutoSend);
@@ -108,6 +112,17 @@
       <input type="checkbox" role="switch" disabled={!preferenceLoaded} bind:checked={live} class="peer sr-only" />
       <span aria-hidden="true" class="switch-track peer-focus-visible:outline"></span>
     </label>
+    {#if live}
+      <label class="grid gap-1 text-sm font-medium">
+        Stimme für Live-Gespräche
+        <select bind:value={voice} disabled={!preferenceLoaded} class="w-full">
+          {#each Object.entries(liveVoices) as [id, name]}
+            <option value={id} class="bg-neutral-900 text-white">{name}</option>
+          {/each}
+        </select>
+        <span class="text-xs font-normal text-white/65">Die Stimme wechselt beim nächsten Gespräch.</span>
+      </label>
+    {/if}
     <label class="auto-send">
       <span>
         <span id="voice-auto-send-label" class="block text-sm font-medium">Einzelaufnahme nach Sprechpause automatisch senden</span>

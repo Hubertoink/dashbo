@@ -54,6 +54,7 @@ export async function openFixture() {
       if (path === '/auth/me') return {id:4,isAdmin:true,calendarId:1,email:'fixture@example.invalid',name:'Test'};
       if (path === '/desktop/voice/config') return {configured:true};
       if (path === '/desktop/voice/live') {
+        qa.liveVoice = body.voice;
         const peer = qa.peer = new RTCPeerConnection();
         peer.ondatachannel = ({channel}) => {
           qa.channel = channel;

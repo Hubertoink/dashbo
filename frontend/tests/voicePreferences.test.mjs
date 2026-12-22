@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { readVoiceAutoSend, saveVoiceAutoSend, readWakeWordEnabled, saveWakeWordEnabled, wakeWordPreferenceEvent } from '../src/lib/voicePreferences.ts';
+import { readLiveVoice, saveLiveVoice, readVoiceAutoSend, saveVoiceAutoSend, readWakeWordEnabled, saveWakeWordEnabled, wakeWordPreferenceEvent } from '../src/lib/voicePreferences.ts';
 
 const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -9,6 +9,18 @@ afterEach(() => {
   else delete globalThis.localStorage;
   if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
   else delete globalThis.window;
+});
+
+test('live voice defaults to Nuri and retains the selected voice', () => {
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {configurable:true, value:{
+    getItem:key => values.get(key), setItem:(key, value) => values.set(key, value)
+  }});
+  assert.equal(readLiveVoice(), 'nuri');
+  saveLiveVoice('juni');
+  assert.equal(readLiveVoice(), 'juni');
+  assert.throws(() => saveLiveVoice('unknown'));
+  assert.equal(readLiveVoice(), 'juni');
 });
 
 test('wake word requires explicit opt-in for each profile and notifies the dashboard after saving', () => {

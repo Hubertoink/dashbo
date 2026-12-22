@@ -166,7 +166,7 @@ export async function readNextVoiceEvent(now = new Date()): Promise<string> {
 
 export async function createVoiceEvent(args: VoiceEvent, expectedCalendar?: number | null): Promise<string> {
   const save = await prepareVoiceEvent(args, expectedCalendar);
-  return save();
+  return createdMessage(await save());
 }
 
 export async function createVoiceEvents(events: VoiceEvent[], expectedCalendar?: number | null, active = () => true) {
@@ -174,17 +174,16 @@ export async function createVoiceEvents(events: VoiceEvent[], expectedCalendar?:
   const calendar = expectedCalendar === undefined ? await defaultFamilyCalendar() : expectedCalendar;
   const saves = [];
   for (const event of events) saves.push(await prepareVoiceEvent(event, calendar));
-  const results: string[] = [];
-  for (const save of saves) {
+  for (const [index, save] of saves.entries()) {
     if (!active()) throw new Error('Sprachauftrag beendet.');
-    try { results.push(await save()); }
+    try { await save(); }
     catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(results.length + ' von ' + events.length + ' Terminen bestätigt. Bitte „' +
-        events[results.length].title + '“ im Kalender prüfen. Weitere Einträge gestoppt. ' + reason);
+      throw new Error(index + ' von ' + events.length + ' Terminen bestätigt. Bitte „' +
+        events[index].title + '“ im Kalender prüfen. Weitere Einträge gestoppt. ' + reason);
     }
   }
-  return results.length + ' Termine eingetragen. ' + results.join(' ');
+  return events.length + ' Termine sind angelegt.';
 }
 
 async function prepareVoiceEvent(args: VoiceEvent, expectedCalendar?: number | null) {
@@ -235,6 +234,6 @@ async function prepareVoiceEvent(args: VoiceEvent, expectedCalendar?: number | n
     if (personIds.some(id => !savedPeople.some(p => p.id === id)) || (tagId !== null && saved.tag?.id !== tagId)) {
       throw new Error('Der Termin wurde angelegt. Bitte die Zuordnung von Personen und Kategorie im Kalender prüfen.');
     }
-    return createdMessage(saved);
+    return saved;
   };
 }

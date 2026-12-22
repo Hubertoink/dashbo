@@ -1,3 +1,4 @@
+import { readLiveVoice } from './voicePreferences';
 import { voiceRequest } from './api';
 
 type LiveHandlers = {
@@ -93,7 +94,7 @@ export async function connectLive(stream: MediaStream, device: AudioContext, sig
   });
   if (signal.aborted) return;
   const {sdp} = await voiceRequest<{sdp:string}>('live', {
-    method:'POST', body:JSON.stringify({sdp:pc.localDescription?.sdp})
+    method:'POST', body:JSON.stringify({sdp:pc.localDescription?.sdp, voice:readLiveVoice()})
   });
   if (!signal.aborted) await pc.setRemoteDescription({type:'answer', sdp});
 }

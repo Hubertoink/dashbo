@@ -93,7 +93,7 @@ test('two appointments retain independent dates and times, invalid lists never s
   const second = {...appointment,title:'Brunch',date:'2026-12-25',time:'10:00'};
   await assert.rejects(createVoiceEvents([first,{...second,time:null}],null));
   assert.equal(calls.length,0);
-  assert.match(await createVoiceEvents([first,second],null), /2 Termine eingetragen/);
+  assert.equal(await createVoiceEvents([first,second],null), '2 Termine sind angelegt.');
   assert.deepEqual(calls.map(c=>[c.title,c.startAt]),[
     ['Essen','2026-12-24T15:00:00.000Z'],['Brunch','2026-12-25T09:00:00.000Z']
   ]);
