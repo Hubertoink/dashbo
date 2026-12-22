@@ -5,14 +5,15 @@
   import { afterNavigate, beforeNavigate } from '$app/navigation';
   import { desktopRequest, isDesktop } from '$lib/desktop';
   import { voiceRequest, createVoiceTextNote, createTodo, getStoredToken } from '$lib/api';
-  import { createVoiceEvent, readVoiceDay, readNextVoiceEvent, voiceCalendarCatalog } from '$lib/voiceCalendar';
+  import { connectLive } from '$lib/voiceLive';
+  import { createVoiceEvents, createVoiceEvent, readVoiceDay, readNextVoiceEvent, voiceCalendarCatalog } from '$lib/voiceCalendar';
   import { prepareCalendarChange, chooseCalendarChange, applyCalendarChange, type CalendarChangeArgs, type CalendarChangeStep } from '$lib/voiceCalendarChange';
   import { isBinaryClarification, matchSpokenCalendarAnswer } from '$lib/voiceCalendarAnswer';
   import { beginHue, replyHue, hueLabel, hueMemoryFresh, type HueCommand, type HuePrompt, type HueStep, type HueMemory } from '$lib/voiceHue';
   import { findMusic, playMusic, listMusicCrates, musoPlayback, type MusicQuery, type MusicSuggestion } from '$lib/stores/muso';
   import { crateSummary, listedCrateQuery, planMusic, exactChoice, type ListedCrates, type OfferedMusic, type PlayedMusic } from '$lib/voiceMusic';
   import { fieldVoiceLevel, updateFieldVoiceLevel } from '$lib/livingField/audio';
-  import { readVoiceAutoSend, readWakeWordEnabled, wakeWordPreferenceEvent } from '$lib/voicePreferences';
+  import { readVoiceLive, readVoiceAutoSend, readWakeWordEnabled, wakeWordPreferenceEvent } from '$lib/voicePreferences';
   import { openVoiceMicrophone } from '$lib/voiceMicrophone';
   import { getWakeWordStatus, listenForWakeWord, recordPcmCommand, type VoicePcmCapture } from '$lib/wakeWord';
   import { monitorSpeech } from '$lib/voiceActivity';
@@ -22,6 +23,7 @@
   type Action =
     | {name:'read_calendar_day'; args:{date:string}}
     | {name:'next_calendar_event'; args:Record<string, never>}
+    | {name:'create_calendar_events'; args:{events:Parameters<typeof createVoiceEvents>[0]}}
     | {name:'create_calendar_event'; args:Parameters<typeof createVoiceEvent>[0]}
     | {name:'create_todo'; args:{title:string}}
     | {name:'create_note'; args:{text:string}}
@@ -80,6 +82,8 @@
   let dashboardVisible = false;
   let navigating = false;
   let session: string | null = null;
+  let live: AbortController | null = null;
+  let liveFeedback = '';
   let wakeTurn = false;
   let toastText = '';
   let toastAudioFailed = false;
@@ -264,6 +268,8 @@
     stopMeter();
   }
   function cancel() {
+    live?.abort();
+    live = null;
     revision++;
     releaseInput();
     stopOutput();
@@ -290,6 +296,7 @@
       profileId === conversationProfile && (!wakeTurn || wakeSessionValid());
   }
   function endWithoutCommand(message = 'Kein Sprachauftrag erkannt.') {
+    if (live) { liveFeedback = message; return; }
     cancel();
     notify(message, 'info');
   }
@@ -324,6 +331,11 @@
   }
   async function respond(message: string, variant: ToastVariant, current: number) {
     if (current !== revision) return;
+    if (live) {
+      liveFeedback = message;
+      notify(message, variant);
+      return;
+    }
     if (awaitingReply && openedQuestions.has(message)) {
       endWithoutCommand();
       return;
@@ -381,7 +393,7 @@
     if (!pending || (spokenRevision === undefined && !canChooseReply())) return;
     if (spokenRevision !== undefined && spokenRevision !== revision) return;
     const current = ++revision;
-    releaseInput();
+    if (!live) releaseInput();
     stopOutput();
     calendarPrompt = null;
     awaitingReply = false;
@@ -427,13 +439,13 @@
     try { await showHue(await replyHue(pending,id,desktopRequest,()=>current===revision && sameConversation()),current); }
     catch(e) { if (current===revision) await respond(e instanceof Error ? e.message : String(e),'error',current); }
   }
-  async function run(input: Blob | 'Ja' | 'Nein', current: number) {
-    releaseInput();
+  async function run(input: Blob | 'Ja' | 'Nein' | {liveTranscript:string}, current: number) {
+    if (!live) releaseInput();
     phase = 'processing';
     const currentTurn = () => current === revision && sameConversation();
     try {
-      if (typeof input !== 'string' && !input.size) { endWithoutCommand(); return; }
-      const request = typeof input === 'string' ? {typedAnswer:input} : {audio:await new Promise<string>((resolve, reject) => {
+      if (input instanceof Blob && !input.size) { endWithoutCommand(); return; }
+      const request = typeof input === 'string' ? {typedAnswer:input} : 'liveTranscript' in input ? input : {audio:await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1]);
         reader.onerror = () => reject(new Error('Die Aufnahme konnte nicht gelesen werden.'));
@@ -494,6 +506,7 @@
         }
         else if (action.name === 'read_calendar_day') message = await readVoiceDay(action.args.date);
         else if (action.name === 'next_calendar_event') message = await readNextVoiceEvent();
+        else if (action.name === 'create_calendar_events') message = await createVoiceEvents(action.args.events, catalog?.calendarId, currentTurn);
         else if (action.name === 'create_calendar_event') message = await createVoiceEvent(action.args, catalog?.calendarId);
         else if (action.name === 'create_todo') {
           const title = action.args.title.trim();
@@ -695,6 +708,28 @@
         return;
       }
       stream = audio;
+      if (!followup && !awaitingReply && readVoiceLive() && typeof RTCPeerConnection !== 'undefined') {
+        const sessionLive = live = new AbortController();
+        automatic = false;
+        inputNode = device.createMediaStreamSource(audio);
+        measure(inputNode, false);
+        await connectLive(audio, device, sessionLive.signal, {
+          ready() {
+            phase = 'listening';
+            notify('GPT-Live hört zu. Zum Beenden erneut tippen.', 'info');
+          },
+          stop(reason) { cancel(); notify(reason, 'info'); },
+          async command(liveTranscript) {
+            if (sessionLive.signal.aborted || !sameConversation()) return '';
+            liveFeedback = '';
+            await run({liveTranscript}, ++revision);
+            if (sessionLive.signal.aborted) return '';
+            phase = 'listening';
+            return liveFeedback || 'Keine Aktion bestätigt.';
+          }
+        });
+        return;
+      }
       const preferPcm = /^Linux/i.test(navigator.platform);
       if (!preferPcm) recorder = startEncodedRecording(audio, current);
       if (!recorder) {
@@ -733,6 +768,11 @@
       if (current === revision && (pcmCapture || recorder?.state === 'recording')) phase = 'listening';
     } catch (e) {
       if (current !== revision) return;
+      if (live) {
+        cancel();
+        notify((e instanceof Error ? e.message : String(e)) + ' Einzelaufnahme unter Einstellungen → Sprachsteuerung möglich.', 'error');
+        return;
+      }
       releaseInput(); phase = 'ready';
       void audioContext?.suspend().catch(() => {});
       const message = e instanceof Error ? e.message : String(e);
@@ -774,6 +814,7 @@
     else notify(message, 'info');
   }
   function toggle() {
+    if (live) { cancel(); return; }
     if (phase === 'listening') finishRecording();
     else if (phase === 'starting' || phase === 'processing') cancel();
     else if (phase !== 'acting') void start();
@@ -810,7 +851,7 @@
     };
     hidden();
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && (phase !== 'ready' || awaitingReply) && phase !== 'acting' && !document.querySelector('dialog:modal')) {
+      if (event.key === 'Escape' && (phase !== 'ready' || awaitingReply) && (live || phase !== 'acting') && !document.querySelector('dialog:modal')) {
         event.preventDefault(); cancel();
       }
     };
@@ -830,8 +871,8 @@
   });
 </script>
 
-<MicrophoneButton {toggle} {phase} {waveLine} {automatic} {pauseProgress} followup={awaitingReply || Boolean(crateList)}
-  responding={Boolean((calendarPrompt || awaitingReply) && (toastText || calendarPrompt?.message) &&
+<MicrophoneButton live={!!live} {toggle} {phase} {waveLine} {automatic} {pauseProgress} followup={awaitingReply || Boolean(crateList)}
+  responding={Boolean(!live && (calendarPrompt || awaitingReply) && (toastText || calendarPrompt?.message) &&
     (phase === 'speaking' || phase === 'ready' || (takingReply && (phase === 'starting' || phase === 'listening'))))}>
   <VoiceResponse prompt={hueDialog ?? calendarPrompt} choiceLabel={hueDialog ? 'Hue-Ziel auswählen' : 'Auswahl zum Termin'}
     text={toastText} variant={toastVariant} audioFailed={toastAudioFailed}
@@ -839,7 +880,7 @@
     chooseAlbum={pickOffer} chooseCalendar={huePrompt ? pickHue : answerCalendarPrompt} answer={answerClarification} record={toggle} close={cancel} />
 </MicrophoneButton>
 <div use:portal class="voice-status">
-  {#if toastText && !awaitingReply && !calendarPrompt}
+  {#if toastText && (live || (!awaitingReply && !calendarPrompt))}
     <p class="voice-gradient" role="status" aria-live="polite" aria-atomic="true" data-voice-toast={toastVariant}>{toastText}{#if toastAudioFailed}<small>Sprachausgabe nicht verfügbar.</small>{/if}</p>
   {/if}
 </div>

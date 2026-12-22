@@ -23,6 +23,7 @@ FIXTURE = r"""
   const report = (type, data) => webkit.messageHandlers.test.postMessage(JSON.stringify({type, data}));
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   localStorage.setItem('dashbo_token', 'virtual-audio-test');
+  localStorage.setItem('dashbo_voice_live', 'false');
   localStorage.setItem('dashbo_voice_auto_send', 'false');
   localStorage.setItem('dashbo_muso_enabled', '0');
   const original = window.MediaRecorder;

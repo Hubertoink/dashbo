@@ -165,6 +165,29 @@ export async function readNextVoiceEvent(now = new Date()): Promise<string> {
 }
 
 export async function createVoiceEvent(args: VoiceEvent, expectedCalendar?: number | null): Promise<string> {
+  const save = await prepareVoiceEvent(args, expectedCalendar);
+  return save();
+}
+
+export async function createVoiceEvents(events: VoiceEvent[], expectedCalendar?: number | null, active = () => true) {
+  if (!Array.isArray(events) || events.length < 2) throw new Error('Die Terminliste ist unvollständig.');
+  const calendar = expectedCalendar === undefined ? await defaultFamilyCalendar() : expectedCalendar;
+  const saves = [];
+  for (const event of events) saves.push(await prepareVoiceEvent(event, calendar));
+  const results: string[] = [];
+  for (const save of saves) {
+    if (!active()) throw new Error('Sprachauftrag beendet.');
+    try { results.push(await save()); }
+    catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(results.length + ' von ' + events.length + ' Terminen bestätigt. Bitte „' +
+        events[results.length].title + '“ im Kalender prüfen. Weitere Einträge gestoppt. ' + reason);
+    }
+  }
+  return results.length + ' Termine eingetragen. ' + results.join(' ');
+}
+
+async function prepareVoiceEvent(args: VoiceEvent, expectedCalendar?: number | null) {
   if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('Der Titel des Termins fehlt.');
   if (typeof args.allDay !== 'boolean') throw new Error('Die Ganztagsangabe fehlt.');
   if (args.location != null && typeof args.location !== 'string') throw new Error('Der Ort muss als Text angegeben werden.');
@@ -190,26 +213,28 @@ export async function createVoiceEvent(args: VoiceEvent, expectedCalendar?: numb
   const [persons, tags] = await Promise.all([names.length ? listPersons(calendar) : [], args.category ? listTags(calendar) : []]);
   const personIds = [...new Set(names.map(name => labelId(name, persons, 'Person')))];
   const tagId = args.category ? labelId(args.category, tags, 'Kategorie') : null;
-  const saved = await createEvent({
-    title: args.title.trim(), location: args.location?.trim() || null, allDay: args.allDay,
-    tagId, personIds: personIds.length ? personIds : null,
-    startAt: start.toISOString(), endAt: end?.toISOString() ?? null, ...rule
-  }, calendar);
-  if (!Number.isSafeInteger(saved?.id) || saved.id < 1) {
-    throw new Error('Der Kalender hat die Termindaten nicht vollständig bestätigt. Bitte erst im Kalender prüfen, bevor du den Termin erneut anlegst.');
-  }
-  window.dispatchEvent(new Event('dashbo:calendar-created'));
-  if (saved.title !== args.title.trim() || saved.allDay !== args.allDay || Date.parse(saved.startAt) !== +start
-    || (end ? Date.parse(saved.endAt ?? '') !== +end : saved.endAt != null)
-    || (rule.recurrence ? saved.recurrence?.freq !== rule.recurrence || saved.recurrence.interval !== rule.recurrenceInterval
-      || saved.recurrence.timeZone !== rule.recurrenceTimeZone
-      || (rule.recurrenceUntil ? Date.parse(saved.recurrence.until ?? '') !== Date.parse(rule.recurrenceUntil) : saved.recurrence.until != null)
-      : saved.recurrence != null)) {
-    throw new Error('Der Kalender hat den Eintrag gespeichert, aber die gewünschten Termindaten nicht bestätigt. Bitte im Kalender prüfen.');
-  }
-  const savedPeople = saved.persons?.length ? saved.persons : saved.person ? [saved.person] : [];
-  if (personIds.some(id => !savedPeople.some(p => p.id === id)) || (tagId !== null && saved.tag?.id !== tagId)) {
-    throw new Error('Der Termin wurde angelegt. Bitte die Zuordnung von Personen und Kategorie im Kalender prüfen.');
-  }
-  return createdMessage(saved);
+  return async () => {
+    const saved = await createEvent({
+      title: args.title.trim(), location: args.location?.trim() || null, allDay: args.allDay,
+      tagId, personIds: personIds.length ? personIds : null,
+      startAt: start.toISOString(), endAt: end?.toISOString() ?? null, ...rule
+    }, calendar);
+    if (!Number.isSafeInteger(saved?.id) || saved.id < 1) {
+      throw new Error('Der Kalender hat die Termindaten nicht vollständig bestätigt. Bitte erst im Kalender prüfen, bevor du den Termin erneut anlegst.');
+    }
+    window.dispatchEvent(new Event('dashbo:calendar-created'));
+    if (saved.title !== args.title.trim() || saved.allDay !== args.allDay || Date.parse(saved.startAt) !== +start
+      || (end ? Date.parse(saved.endAt ?? '') !== +end : saved.endAt != null)
+      || (rule.recurrence ? saved.recurrence?.freq !== rule.recurrence || saved.recurrence.interval !== rule.recurrenceInterval
+        || saved.recurrence.timeZone !== rule.recurrenceTimeZone
+        || (rule.recurrenceUntil ? Date.parse(saved.recurrence.until ?? '') !== Date.parse(rule.recurrenceUntil) : saved.recurrence.until != null)
+        : saved.recurrence != null)) {
+      throw new Error('Der Kalender hat den Eintrag gespeichert, aber die gewünschten Termindaten nicht bestätigt. Bitte im Kalender prüfen.');
+    }
+    const savedPeople = saved.persons?.length ? saved.persons : saved.person ? [saved.person] : [];
+    if (personIds.some(id => !savedPeople.some(p => p.id === id)) || (tagId !== null && saved.tag?.id !== tagId)) {
+      throw new Error('Der Termin wurde angelegt. Bitte die Zuordnung von Personen und Kategorie im Kalender prüfen.');
+    }
+    return createdMessage(saved);
+  };
 }

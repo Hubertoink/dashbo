@@ -3,7 +3,7 @@
   import { isDesktop } from '$lib/desktop';
   import { voiceRequest } from '$lib/api';
   import { settingsDraft } from '$lib/settingsDraft';
-  import { readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
+  import { readVoiceLive, saveVoiceLive, readVoiceAutoSend, saveVoiceAutoSend } from '$lib/voicePreferences';
   import WakeWordSettings from './WakeWordSettings.svelte';
   import MicrophoneSettings from './MicrophoneSettings.svelte';
 
@@ -21,6 +21,7 @@
   let config: Config = {configured:false, verification:null};
   let attempt: Verification | null = null;
   let checkFailed = false;
+  let initialLive = true, live = true;
   let initialAutoSend = true, autoSend = true, preferenceLoaded = false;
   $: display = attempt ?? (checkFailed ? null : config.verification);
 
@@ -32,11 +33,14 @@
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
   onMount(() => {
+    initialLive = readVoiceLive();
+    live = draft.hydrate('voice-live', initialLive);
     initialAutoSend = readVoiceAutoSend();
     autoSend = draft.hydrate('voice-auto-send', initialAutoSend);
     preferenceLoaded = true;
     void load();
   });
+  $: if (preferenceLoaded) draft.track('voice-live', 'GPT-Live-1.2', initialLive, live, saveVoiceLive);
   $: if (preferenceLoaded) draft.track('voice-auto-send', 'Nach Sprechpause automatisch senden',
     initialAutoSend, autoSend, saveVoiceAutoSend);
   $: if (ready) draft.track('voice-key', 'OpenAI-Sprachsteuerung', revision,
@@ -94,11 +98,19 @@
         {/if}
       </span>
     </div>
-    <p class="text-xs leading-relaxed text-white/65">Tippe auf das Mikrofon, um einen Sprachauftrag aufzunehmen. Nach einer gesprochenen Rückfrage öffnet sich das Mikrofon für deine Antwort. Mit „Schließen“ beendest du den Dialog. OpenAI verarbeitet deine Aufnahme, den Sprachauftrag, den Antworttext und zur Zuordnung die Namen der Kalenderpersonen und Kategorien. Die Antwort hörst du mit einer KI-generierten Stimme von OpenAI.</p>
+    <p class="text-xs leading-relaxed text-white/65">Im Live-Gespräch kannst du die KI unterbrechen und direkt antworten. Bei einer Einzelaufnahme öffnet sich das Mikrofon nach einer Rückfrage erneut. OpenAI verarbeitet deine Aufnahme, den Sprachauftrag, den Antworttext und zur Zuordnung die Namen der Kalenderpersonen und Kategorien. Die Antwort hörst du mit einer KI-generierten Stimme von OpenAI.</p>
     <MicrophoneSettings />
     <label class="auto-send">
       <span>
-        <span id="voice-auto-send-label" class="block text-sm font-medium">Nach Sprechpause automatisch senden</span>
+        <span class="block text-sm font-medium">Live-Gespräch mit GPT-Live-1.2</span>
+        <span class="block text-xs leading-relaxed text-white/65">Ein Tipp aufs Mikrofon startet das Gespräch mit der KI-Stimme. Audio wird bis zum nächsten Tipp oder 60 Sekunden Inaktivität an OpenAI übertragen. Das Aktivierungswort startet weiterhin eine Einzelaufnahme.</span>
+      </span>
+      <input type="checkbox" role="switch" disabled={!preferenceLoaded} bind:checked={live} class="peer sr-only" />
+      <span aria-hidden="true" class="switch-track peer-focus-visible:outline"></span>
+    </label>
+    <label class="auto-send">
+      <span>
+        <span id="voice-auto-send-label" class="block text-sm font-medium">Einzelaufnahme nach Sprechpause automatisch senden</span>
         <span id="voice-auto-send-help" class="block text-xs leading-relaxed text-white/65">Wenn aktiviert, wird die Aufnahme nach 1,5 Sekunden Sprechpause gesendet. Mit einem weiteren Tipp auf das Mikrofon kannst du sie jederzeit selbst senden.</span>
       </span>
       <input type="checkbox" role="switch" aria-labelledby="voice-auto-send-label" aria-describedby="voice-auto-send-help"

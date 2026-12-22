@@ -38,7 +38,7 @@ voiceRouter.put('/config', handle(async (req, res, userId) => {
   res.json({saved:true, configured:true, verification});
 }));
 
-for (const action of ['check', 'command', 'speak']) {
+for (const action of ['check', 'command', 'speak', 'live']) {
   voiceRouter.post('/' + action, handle(async (req, res, userId) => {
     const {rows} = await getPool().query('SELECT encrypted_key, verification FROM voice_credentials WHERE user_id=$1', [userId]);
     if (!rows.length) return res.status(409).json({message:'Hinterlege zuerst deinen OpenAI-Schlüssel in den Einstellungen.'});

@@ -18,6 +18,7 @@ export async function openFixture() {
   const context = await browser.newContext({serviceWorkers:'block',reducedMotion:'reduce'});
   await context.route('**/*', route => new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort());
   await context.addInitScript(({tts,speech}) => {
+    localStorage.setItem('dashbo_voice_live','false');
     localStorage.setItem('dashbo_token','synthetic-test');
     localStorage.setItem('dashbo_muso_enabled','0');
     const qa = window.qa = {captures:[],tracks:[],overlaps:0,commands:[],speechTimes:[],deletes:0, queue:[], failTts:false};
@@ -52,6 +53,21 @@ export async function openFixture() {
       if (!path) return {};
       if (path === '/auth/me') return {id:4,isAdmin:true,calendarId:1,email:'fixture@example.invalid',name:'Test'};
       if (path === '/desktop/voice/config') return {configured:true};
+      if (path === '/desktop/voice/live') {
+        const peer = qa.peer = new RTCPeerConnection();
+        peer.ondatachannel = ({channel}) => {
+          qa.channel = channel;
+          qa.results = [];
+          channel.onmessage = ({data}) => qa.results.push(JSON.parse(data));
+          channel.onopen = () => channel.send(JSON.stringify({type:'session.started'}));
+        };
+        await peer.setRemoteDescription({type:'offer',sdp:body.sdp});
+        await peer.setLocalDescription(await peer.createAnswer());
+        if (peer.iceGatheringState !== 'complete') await new Promise(resolve => {
+          peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve(); };
+        });
+        return {sdp:peer.localDescription.sdp};
+      }
       if (path === '/desktop/voice/command') {
         qa.commands.push(body);
         if (!qa.queue.length) throw Error('Unexpected follow-up');
@@ -87,17 +103,18 @@ export async function openFixture() {
     time:null,newDate:null,newTime:null,scope:null}};
   const button = name => page.getByRole('button',{name,exact:true});
   const wait = predicate => page.waitForFunction(predicate);
-  async function openMicrophone(actions, {failTts = false, autoSend = true, delayReply = false, microphoneError = null} = {}) {
+  async function openMicrophone(actions, {live = false, failTts = false, autoSend = true, delayReply = false, microphoneError = null} = {}) {
     await page.goto(url.href);
     try { await page.locator('[data-voice-phase=ready]').first().waitFor({state:'attached'}); }
     catch (e) { throw new Error(`Dashboard microphone unavailable at ${page.url()}: ${errors.join('; ')} ${(await page.locator('body').innerText()).slice(0,320)}`,{cause:e}); }
-    await page.evaluate(({actions,autoSend,failTts,delayReply,microphoneError})=>{
+    await page.evaluate(({actions,live,autoSend,failTts,delayReply,microphoneError})=>{
+      localStorage.setItem('dashbo_voice_live',String(live));
       qa.queue.push(...actions);
       qa.failTts = failTts;
       qa.delayReply = delayReply;
       qa.microphoneError = microphoneError;
       localStorage.setItem('dashbo_voice_auto_send',String(autoSend));
-    },{actions,autoSend,failTts,delayReply,microphoneError});
+    },{actions,live,autoSend,failTts,delayReply,microphoneError});
     await button('Sprachsteuerung starten').click();
   }
   async function startRecording(actions, options) {

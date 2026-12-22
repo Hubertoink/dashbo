@@ -15,6 +15,7 @@ fn run() -> Result<Value> {
     let client = client()?;
     match request.action.as_str() {
         "check" => Ok(serde_json::to_value(verify(&client, BASE, &request.key))?),
+        "live" => dashbo_voice::live_session(&client, BASE, &request.key, &request.body),
         "command" => recognize(&client, BASE, &request.key, &request.body),
         "speak" => {
             let text = request.body["text"]

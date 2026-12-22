@@ -8,6 +8,7 @@
   export let phase: VoicePhase = 'ready';
   export let waveLine: string;
   export let followup = false;
+  export let live = false;
   export let automatic = false;
   export let pauseProgress = 0;
   export let responding = false;
@@ -31,7 +32,7 @@
   $: tubeStrength = phase === 'processing' || phase === 'acting' ? 1.3 : 1;
   $: expanded = phase === 'listening' || busy;
   $: moving = phase === 'listening' || phase === 'speaking';
-  $: label = phase === 'listening' ? 'Aufnahme beenden'
+  $: label = live ? 'Live-Gespräch beenden' : phase === 'listening' ? 'Aufnahme beenden'
     : phase === 'processing' ? 'Spracherkennung abbrechen'
     : phase === 'starting' ? 'Mikrofonstart abbrechen'
     : phase === 'acting' ? 'Sprachauftrag wird ausgeführt'
@@ -52,13 +53,14 @@
     {:else}
       <button bind:this={mic} type="button" class="microphone" class:expanded data-voice-phase={phase}
         aria-label={label} aria-pressed={phase === 'listening'} title={phase === 'speaking' ? 'KI-Stimme von OpenAI · ' + label : label}
-        disabled={phase === 'acting'} on:pointerdown={capture} on:click|stopPropagation={toggle}>
+        disabled={!live && phase === 'acting'} on:pointerdown={capture} on:click|stopPropagation={toggle}>
         {#if phase === 'listening' && automatic}
           <svg class="pause-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
             <circle cx="8" cy="8" r="6" opacity=".25" />
             <circle cx="8" cy="8" r="6" pathLength="1" stroke-width="2" stroke-dasharray="1" stroke-dashoffset={1-pauseProgress} transform="rotate(-90 8 8)" />
           </svg>
         {/if}
+        {#if live}<span class="live-label">Live ×</span>{/if}
         {#if moving}
           <svg class="wave" aria-hidden="true" viewBox="0 0 128 32" preserveAspectRatio="none">
             <path d={waveLine} fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
@@ -108,6 +110,7 @@
   .microphone { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; user-select: none; touch-action: manipulation; }
   .listening .microphone { padding-inline: 16px; }
   .microphone:focus-visible { outline: 1px solid white; outline-offset: -3px; }
+  .live-label { white-space:nowrap; font-size:12px; font-weight:600; }
   .wave { display: block; flex: 1; min-width: 0; width: 76%; height: 26px; pointer-events: none; overflow: visible; }
   .wave path { stroke-width: 1.6px; }
   .pause-ring { flex: none; opacity: .85; }

@@ -328,12 +328,13 @@
                 {#each pages as page (compact ? 'mobile' : page[0].date.getTime())}
                   <div class="days hover-scroll" use:revealDay={selectedDate} inert={page === departing}>
                     {#each page as day (day.date.getTime())}
+                      {@const holidayLabel = day.holidays.map(h => h.title).join(' · ')}
                       <article data-date={toDateInputValue(day.date)} class:today={sameDay(day.date,now)} class:past={day.date<startOfDay(now)}>
-                        <button class="day-head" aria-label={dateLabel.format(day.date)} on:click={()=>{onSelect(day.date);sheet='day';}}>
+                        <button class="day-head" aria-label={[dateLabel.format(day.date), holidayLabel].filter(Boolean).join(', ')} on:click={()=>{onSelect(day.date);sheet='day';}}>
                           <span>{formatGermanDayLabel(day.date)}</span><b>{day.date.getDate()}</b>
+                          {#if holidayLabel}<span class="holiday" title={holidayLabel}>{holidayLabel}</span>{/if}
                         </button>
                         <div class="entries hover-scroll">
-                          {#each day.holidays as h}<div class="holiday">{h.title}</div>{/each}
                           {#each day.entries as e}
                             {@const color=eventColor(e)}
                             <button class="event" on:click={()=>edit(e)}>
@@ -422,7 +423,7 @@
   nav button,nav a {min-width:40px;height:40px;padding:0 8px;display:grid;place-items:center;border-radius:50px;color:var(--week-muted);}
   nav :is(button,a):hover,nav .add {background:color-mix(in srgb,currentColor 10%,transparent);color:var(--week-ink);}
   .add span {display:none;}
-  .week-label,.day-head span {font-size:13px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;}
+  .week-label,.day-head span:first-child {font-size:13px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;}
   .calendar-window {position:relative;overflow:clip;}
   .calendar-page:global([inert]) {position:absolute;inset:0 0 auto;pointer-events:none;}
   .week-window {overflow:hidden;--week-gap:2vw;}
@@ -445,7 +446,7 @@
   small {font-size:12px;display:flex;align-items:center;gap:6px;}
   i {width:5px;height:5px;flex:none;border-radius:50%;}
   i.unassigned {background-color:#ccc;}
-  .holiday {color:var(--week-muted);font-size:14px;text-align:right;}
+  .holiday {margin-left:auto;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .day-entry {width:100%;padding:12px 0;border-bottom:1px solid #ffffff24;text-align:left;gap:12px;}
   .new-event {gap:8px;margin:20px 0 0 auto;}
   @media(max-width:900px){

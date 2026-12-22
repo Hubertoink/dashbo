@@ -37,11 +37,13 @@ pub fn handle(
             body["key"].as_str().ok_or("Schlüssel fehlt.")?.trim(),
         ),
         ("POST", "check") => connection::check_saved(db, user, &vault, &client, BASE),
-        ("POST", "speak" | "command") => {
+        ("POST", "speak" | "command" | "live") => {
             let id = credential_id(db, user)?
                 .ok_or("Hinterlege zuerst deinen OpenAI-Schlüssel in den Einstellungen.")?;
             let key = connection::Vault::read(&vault, &id)?;
-            let result = if route == "speak" {
+            let result = if route == "live" {
+                dashbo_voice::live_session(&client, BASE, &key, body)
+            } else if route == "speak" {
                 let text = body["text"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())

@@ -8,7 +8,7 @@ const server = await createServer({
   configFile: false, root: fileURLToPath(new URL('../', import.meta.url)),
   appType: 'custom', server: { middlewareMode: true, hmr: false, watch: null }
 });
-const { createVoiceEvent, readNextVoiceEvent, readVoiceDay } = await server.ssrLoadModule('/src/lib/voiceCalendar.ts');
+const { createVoiceEvents, createVoiceEvent, readNextVoiceEvent, readVoiceDay } = await server.ssrLoadModule('/src/lib/voiceCalendar.ts');
 const previousTimezone = process.env.TZ;
 process.env.TZ = 'Europe/Berlin';
 after(() => { if (previousTimezone === undefined) delete process.env.TZ; else process.env.TZ = previousTimezone; });
@@ -86,6 +86,24 @@ function writer(calendarId, change = () => ({})) {
   });
   return posts;
 }
+
+test('two appointments retain independent dates and times, invalid lists never start writing', async () => {
+  const calls = writer(null);
+  const first = {...appointment,title:'Essen',date:'2026-12-24',time:'16:00'};
+  const second = {...appointment,title:'Brunch',date:'2026-12-25',time:'10:00'};
+  await assert.rejects(createVoiceEvents([first,{...second,time:null}],null));
+  assert.equal(calls.length,0);
+  assert.match(await createVoiceEvents([first,second],null), /2 Termine eingetragen/);
+  assert.deepEqual(calls.map(c=>[c.title,c.startAt]),[
+    ['Essen','2026-12-24T15:00:00.000Z'],['Brunch','2026-12-25T09:00:00.000Z']
+  ]);
+});
+
+test('batch stops at the first unconfirmed appointment', async () => {
+  const calls = writer(null, body => body.title === 'B' ? {id:0} : {});
+  await assert.rejects(createVoiceEvents(['A','B','C'].map(title=>({...appointment,title})), null), /1 von 3.*„B“/);
+  assert.equal(calls.length,2);
+});
 
 test('all-day ranges include the local final day across spring DST, in either standard calendar', async () => {
   for (const id of [null, 73]) {

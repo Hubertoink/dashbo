@@ -938,7 +938,7 @@ export async function fetchScribbles(): Promise<ScribblesResponseDto> {
   return api<ScribblesResponseDto>('/scribbles');
 }
 
-export function voiceRequest<T>(action: 'config' | 'check' | 'speak' | 'command', init?: RequestInit) {
+export function voiceRequest<T>(action: 'config' | 'check' | 'speak' | 'command' | 'live', init?: RequestInit) {
   return api<T>((isDesktop() ? '/desktop/voice/' : '/voice/') + action, init);
 }
 

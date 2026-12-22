@@ -1,3 +1,12 @@
+export function readVoiceLive() {
+  try { return localStorage.getItem('dashbo_voice_live') !== 'false'; }
+  catch { return false; }
+}
+
+export function saveVoiceLive(enabled: boolean) {
+  localStorage.setItem('dashbo_voice_live', String(enabled));
+}
+
 const autoSendKey = 'dashbo_voice_auto_send';
 
 export function readVoiceAutoSend(): boolean {
